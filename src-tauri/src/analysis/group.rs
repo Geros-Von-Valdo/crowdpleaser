@@ -1,0 +1,409 @@
+//! Comparação entre vários perfis: interseções, compatibilidade e divergências.
+
+use super::affinity::{cosine, director_affinity, genre_shares};
+use super::load::{load, Dataset, FilmInfo, ProfileRef, Status};
+use rusqlite::Connection;
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilmBrief {
+    pub id: i64,
+    pub slug: String,
+    pub imdb_id: Option<String>,
+    pub title: String,
+    pub year: Option<i32>,
+    pub poster_url: Option<String>,
+    pub avg_rating: Option<f64>,
+}
+
+impl From<&FilmInfo> for FilmBrief {
+    fn from(f: &FilmInfo) -> Self {
+        FilmBrief {
+            id: f.id,
+            slug: f.slug.clone(),
+            imdb_id: f.imdb_id.clone(),
+            title: f.title.clone(),
+            year: f.year,
+            poster_url: f.poster_url.clone(),
+            avg_rating: f.avg_rating,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Comparison {
+    pub profiles: Vec<ProfileRef>,
+    pub pairs: Vec<PairStat>,
+    /// filmes assistidos por 2+ pessoas
+    pub watched_overlap: Vec<Overlap>,
+    /// filmes na watchlist de 2+ pessoas (que ainda não assistiram)
+    pub watchlist_overlap: Vec<Overlap>,
+    pub watched_by_all: usize,
+    pub group_genres: Vec<GroupGenre>,
+    pub disagreements: Vec<Disagreement>,
+    /// média do match entre todos os pares (None com menos de 2 pessoas)
+    pub group_match: Option<f64>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairStat {
+    pub a: i64,
+    pub b: i64,
+    pub shared_watched: usize,
+    /// shared / união, 0..1
+    pub jaccard: f64,
+    pub shared_watchlist: usize,
+    /// similaridade de cosseno dos gêneros, 0..1 (None se faltam detalhes)
+    pub genre_similarity: Option<f64>,
+    /// diferença média de nota nos filmes em comum
+    pub avg_rating_diff: Option<f64>,
+    /// MÉTRICA PRINCIPAL: quanto as duas pessoas combinam, 0..100 (ver `match_percent`)
+    pub match_pct: f64,
+    pub match_parts: MatchParts,
+}
+
+/// Componentes do match, cada um em 0..100 (None = sem dados suficientes para calcular).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchParts {
+    /// concordância de notas nos filmes que as duas avaliaram
+    pub ratings: Option<f64>,
+    /// semelhança dos gêneros preferidos
+    pub genres: Option<f64>,
+    /// semelhança dos diretores preferidos
+    pub directors: Option<f64>,
+    /// parcela do menor histórico que a outra pessoa também assistiu
+    pub overlap: f64,
+}
+
+// Pesos do match. Componentes sem dados saem da conta e os demais são reponderados.
+const W_RATINGS: f64 = 0.35;
+const W_GENRES: f64 = 0.30;
+const W_OVERLAP: f64 = 0.20;
+const W_DIRECTORS: f64 = 0.15;
+
+fn pct(x: f64) -> f64 {
+    (x.clamp(0.0, 1.0) * 100.0).round()
+}
+
+/// Calcula os componentes do match entre duas pessoas.
+///  - notas: 1 − (diferença média / 2,5★), puxada para 50% quando há poucos filmes avaliados em comum;
+///  - gêneros: similaridade de cosseno de 0,6 (=0%) a 1,0 (=100%), pois quase todo mundo vê um pouco de tudo;
+///  - diretores: similaridade de cosseno, 0,5 já vale 100% (diretores se repetem pouco);
+///  - sobreposição: filmes em comum ÷ menor histórico, 50% já vale 100%.
+fn match_parts(
+    diffs: &[f64],
+    genre_cos: Option<f64>,
+    director_cos: Option<f64>,
+    shared: usize,
+    smaller_library: usize,
+) -> MatchParts {
+    const PRIOR: f64 = 5.0; // "filmes imaginários" a 50% para não confiar em poucas notas
+    let ratings = (!diffs.is_empty()).then(|| {
+        let n = diffs.len() as f64;
+        let mean = diffs.iter().sum::<f64>() / n;
+        let agreement = (1.0 - mean / 2.5).clamp(0.0, 1.0);
+        pct((n * agreement + PRIOR * 0.5) / (n + PRIOR))
+    });
+    let overlap = if smaller_library == 0 { 0.0 } else { pct(shared as f64 / smaller_library as f64 / 0.5) };
+    MatchParts {
+        ratings,
+        genres: genre_cos.map(|c| pct((c - 0.6) / 0.4)),
+        directors: director_cos.map(|c| pct(c / 0.5)),
+        overlap,
+    }
+}
+
+/// Média ponderada dos componentes disponíveis, 0..100.
+pub fn match_percent(p: &MatchParts) -> f64 {
+    let items = [
+        (p.ratings, W_RATINGS),
+        (p.genres, W_GENRES),
+        (Some(p.overlap), W_OVERLAP),
+        (p.directors, W_DIRECTORS),
+    ];
+    let (sum, w) = items.iter().filter_map(|(v, w)| v.map(|v| (v * w, *w))).fold((0.0, 0.0), |a, b| (a.0 + b.0, a.1 + b.1));
+    if w > 0.0 { (sum / w).round() } else { 0.0 }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Overlap {
+    pub film: FilmBrief,
+    pub count: usize,
+    pub members: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupGenre {
+    pub name: String,
+    /// fatia do gosto de cada membro (mesma ordem de `profiles`)
+    pub shares: Vec<f64>,
+    pub mean: f64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Disagreement {
+    pub film: FilmBrief,
+    pub ratings: Vec<MemberRating>,
+    pub spread: f64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberRating {
+    pub name: String,
+    pub rating: f64,
+}
+
+const OVERLAP_LIMIT: usize = 100;
+
+fn sort_overlaps(list: &mut Vec<Overlap>) {
+    list.sort_by(|a, b| {
+        b.count
+            .cmp(&a.count)
+            .then_with(|| b.film.avg_rating.partial_cmp(&a.film.avg_rating).unwrap_or(std::cmp::Ordering::Equal))
+            .then_with(|| a.film.title.cmp(&b.film.title))
+    });
+    list.truncate(OVERLAP_LIMIT);
+}
+
+fn overlaps(ds: &Dataset, sets: &[HashSet<i64>], min_members: usize) -> Vec<Overlap> {
+    let mut count: HashMap<i64, Vec<usize>> = HashMap::new();
+    for (i, set) in sets.iter().enumerate() {
+        for fid in set {
+            count.entry(*fid).or_default().push(i);
+        }
+    }
+    let mut out: Vec<Overlap> = count
+        .into_iter()
+        .filter(|(_, m)| m.len() >= min_members)
+        .filter_map(|(fid, m)| {
+            let film = ds.films.get(&fid)?;
+            Some(Overlap {
+                film: film.into(),
+                count: m.len(),
+                members: m.iter().map(|i| ds.profiles[*i].name.clone()).collect(),
+            })
+        })
+        .collect();
+    sort_overlaps(&mut out);
+    out
+}
+
+pub fn compare(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Comparison> {
+    let ds = load(conn, ids)?;
+    let n = ds.profiles.len();
+
+    // por membro: filme → nota (assistidos) e conjunto da watchlist
+    let mut watched: Vec<HashMap<i64, Option<f64>>> = vec![HashMap::new(); n];
+    let mut wishlist: Vec<HashSet<i64>> = vec![HashSet::new(); n];
+    for l in &ds.links {
+        let Some(i) = ds.profiles.iter().position(|p| p.id == l.profile_id) else { continue };
+        match l.status {
+            Status::Watched => {
+                watched[i].insert(l.film_id, l.rating);
+            }
+            Status::Watchlist => {
+                wishlist[i].insert(l.film_id);
+            }
+        }
+    }
+    // quem já assistiu não "quer ver" mais
+    let pending: Vec<HashSet<i64>> = (0..n)
+        .map(|i| wishlist[i].iter().filter(|f| !watched[i].contains_key(f)).cloned().collect())
+        .collect();
+
+    let shares: Vec<HashMap<String, f64>> =
+        ds.profiles.iter().map(|p| genre_shares(&ds, p.id, true)).collect();
+    let dir_aff: Vec<HashMap<String, f64>> =
+        ds.profiles.iter().map(|p| director_affinity(&ds, p.id, true)).collect();
+
+    let mut pairs = Vec::new();
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let shared: Vec<i64> = watched[i].keys().filter(|f| watched[j].contains_key(f)).cloned().collect();
+            let union = watched[i].len() + watched[j].len() - shared.len();
+            let diffs: Vec<f64> = shared
+                .iter()
+                .filter_map(|f| match (watched[i][f], watched[j][f]) {
+                    (Some(x), Some(y)) => Some((x - y).abs()),
+                    _ => None,
+                })
+                .collect();
+            let genre_cos = cosine(&shares[i], &shares[j]);
+            let parts = match_parts(&diffs, genre_cos, cosine(&dir_aff[i], &dir_aff[j]), shared.len(), watched[i].len().min(watched[j].len()));
+            pairs.push(PairStat {
+                match_pct: match_percent(&parts),
+                match_parts: parts,
+                a: ds.profiles[i].id,
+                b: ds.profiles[j].id,
+                shared_watched: shared.len(),
+                jaccard: if union > 0 { shared.len() as f64 / union as f64 } else { 0.0 },
+                shared_watchlist: pending[i].intersection(&pending[j]).count(),
+                genre_similarity: cosine(&shares[i], &shares[j]),
+                avg_rating_diff: (!diffs.is_empty()).then(|| diffs.iter().sum::<f64>() / diffs.len() as f64),
+            });
+        }
+    }
+
+    let watched_sets: Vec<HashSet<i64>> = watched.iter().map(|m| m.keys().cloned().collect()).collect();
+    let watched_by_all = if n >= 2 {
+        watched_sets[0].iter().filter(|f| watched_sets.iter().all(|s| s.contains(f))).count()
+    } else {
+        0
+    };
+
+    // gêneros do grupo
+    let mut names: HashSet<&String> = HashSet::new();
+    for s in &shares {
+        names.extend(s.keys());
+    }
+    let mut group_genres: Vec<GroupGenre> = names
+        .into_iter()
+        .map(|g| {
+            let v: Vec<f64> = shares.iter().map(|s| s.get(g).copied().unwrap_or(0.0)).collect();
+            let mean = if n > 0 { v.iter().sum::<f64>() / n as f64 } else { 0.0 };
+            GroupGenre { name: g.clone(), shares: v, mean }
+        })
+        .collect();
+    group_genres.sort_by(|a, b| b.mean.partial_cmp(&a.mean).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.name.cmp(&b.name)));
+    group_genres.truncate(12);
+
+    // maiores divergências de nota
+    let mut disagreements: Vec<Disagreement> = Vec::new();
+    for (fid, film) in &ds.films {
+        let ratings: Vec<MemberRating> = (0..n)
+            .filter_map(|i| {
+                watched[i].get(fid).copied().flatten().map(|r| MemberRating { name: ds.profiles[i].name.clone(), rating: r })
+            })
+            .collect();
+        if ratings.len() < 2 {
+            continue;
+        }
+        let max = ratings.iter().map(|r| r.rating).fold(f64::MIN, f64::max);
+        let min = ratings.iter().map(|r| r.rating).fold(f64::MAX, f64::min);
+        if max - min >= 1.0 {
+            disagreements.push(Disagreement { film: film.into(), ratings, spread: max - min });
+        }
+    }
+    disagreements.sort_by(|a, b| b.spread.partial_cmp(&a.spread).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.film.title.cmp(&b.film.title)));
+    disagreements.truncate(15);
+
+    let group_match = (!pairs.is_empty()).then(|| (pairs.iter().map(|p| p.match_pct).sum::<f64>() / pairs.len() as f64).round());
+
+    Ok(Comparison {
+        group_match,
+        watched_overlap: overlaps(&ds, &watched_sets, 2),
+        watchlist_overlap: overlaps(&ds, &pending, 2),
+        profiles: ds.profiles,
+        pairs,
+        watched_by_all,
+        group_genres,
+        disagreements,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::analysis::testutil::*;
+    use crate::db;
+
+    #[test]
+    fn compare_three_profiles() {
+        let conn = db::open_in_memory().unwrap();
+        let (ana, bia, caio) = (profile(&conn, "ana"), profile(&conn, "bia"), profile(&conn, "caio"));
+        let f1 = film(&conn, "f1", 2000, &["Drama"], &[], 4.0);
+        let f2 = film(&conn, "f2", 2001, &["Horror"], &[], 3.5);
+        let f3 = film(&conn, "f3", 2002, &["Drama"], &[], 3.0);
+        let f4 = film(&conn, "f4", 2003, &["Comedy"], &[], 3.0);
+
+        watched(&conn, ana, f1, Some(5.0));
+        watched(&conn, bia, f1, Some(2.0)); // divergência de 3 estrelas
+        watched(&conn, caio, f1, Some(4.0));
+        watched(&conn, ana, f2, Some(3.0));
+        watched(&conn, bia, f2, Some(3.0));
+        watchlist(&conn, ana, f3);
+        watchlist(&conn, bia, f3);
+        watchlist(&conn, caio, f3);
+        watchlist(&conn, caio, f4);
+        watchlist(&conn, ana, f4);
+        watched(&conn, ana, f4, None); // ana já viu f4 → não conta como "quer ver"
+
+        let c = compare(&conn, &[ana, bia, caio]).unwrap();
+        assert_eq!(c.profiles.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), vec!["ana", "bia", "caio"]);
+        assert_eq!(c.pairs.len(), 3);
+
+        let ab = c.pairs.iter().find(|p| p.a == ana && p.b == bia).unwrap();
+        assert_eq!(ab.shared_watched, 2);
+        assert_eq!(ab.shared_watchlist, 1); // f3
+        assert!((ab.avg_rating_diff.unwrap() - 1.5).abs() < 1e-9); // (|5-2| + |3-3|) / 2
+        assert!(ab.genre_similarity.unwrap() > 0.0);
+
+        assert_eq!(c.watched_by_all, 1);
+        assert_eq!(c.watched_overlap[0].film.slug, "f1");
+        assert_eq!(c.watched_overlap[0].count, 3);
+        assert_eq!(c.watchlist_overlap[0].film.slug, "f3");
+        assert_eq!(c.watchlist_overlap[0].count, 3);
+        assert!(c.watchlist_overlap.iter().all(|o| o.film.slug != "f4")); // só caio quer f4
+
+        assert_eq!(c.disagreements.len(), 1);
+        assert_eq!(c.disagreements[0].film.slug, "f1");
+        assert_eq!(c.disagreements[0].spread, 3.0);
+        assert!(!c.group_genres.is_empty());
+    }
+
+    #[test]
+    fn match_is_high_for_twins_and_low_for_strangers() {
+        let conn = db::open_in_memory().unwrap();
+        let (ana, bia, caio) = (profile(&conn, "ana"), profile(&conn, "bia"), profile(&conn, "caio"));
+        let drama: Vec<i64> = (0..12).map(|i| film(&conn, &format!("d{i}"), 2000 + i, &["Drama"], &["Kore-eda"], 4.0)).collect();
+        let horror: Vec<i64> = (0..12).map(|i| film(&conn, &format!("h{i}"), 1980 + i, &["Horror"], &["Carpenter"], 3.5)).collect();
+        for f in &drama {
+            watched(&conn, ana, *f, Some(4.0));
+            watched(&conn, bia, *f, Some(4.0)); // gêmea: mesmos filmes, mesmas notas
+        }
+        for f in &horror {
+            watched(&conn, caio, *f, Some(2.0)); // outro universo
+        }
+        let c = compare(&conn, &[ana, bia, caio]).unwrap();
+        let get = |x, y| c.pairs.iter().find(|p| p.a == x && p.b == y).unwrap();
+        let twins = get(ana, bia);
+        let strangers = get(ana, caio);
+        assert!(twins.match_pct >= 90.0, "{}", twins.match_pct);
+        assert!(strangers.match_pct <= 10.0, "{}", strangers.match_pct);
+        assert_eq!(strangers.match_parts.overlap, 0.0);
+        assert!(strangers.match_parts.ratings.is_none()); // nenhum filme avaliado em comum
+        let avg = ((twins.match_pct + strangers.match_pct + get(bia, caio).match_pct) / 3.0).round();
+        assert_eq!(c.group_match, Some(avg));
+    }
+
+    #[test]
+    fn few_shared_ratings_are_not_overtrusted() {
+        // uma única nota igual não pode valer 100%
+        let one = match_parts(&[0.0], None, None, 1, 100);
+        assert!(one.ratings.unwrap() < 70.0);
+        let many = match_parts(&[0.0; 40], None, None, 40, 100);
+        assert!(many.ratings.unwrap() > 90.0);
+        // sem nenhum dado além da sobreposição, o match é só a sobreposição
+        assert_eq!(match_percent(&MatchParts { ratings: None, genres: None, directors: None, overlap: 40.0 }), 40.0);
+    }
+
+    #[test]
+    fn single_profile_has_no_overlap() {
+        let conn = db::open_in_memory().unwrap();
+        let ana = profile(&conn, "ana");
+        let f = film(&conn, "f", 2000, &["Drama"], &[], 4.0);
+        watched(&conn, ana, f, None);
+        let c = compare(&conn, &[ana]).unwrap();
+        assert!(c.pairs.is_empty() && c.watched_overlap.is_empty());
+        assert_eq!(c.watched_by_all, 0);
+    }
+}

@@ -1,0 +1,157 @@
+@import "tailwindcss";
+
+/* ---------------------------------------------------------------------------
+   Design tokens. Nomes semânticos; o tema (claro/escuro) troca só os valores.
+   Acento verde-limão (meio-termo entre o verde do Letterboxd e o amarelo do IMDb) + azul-petróleo para a segunda série em gráficos.
+   --------------------------------------------------------------------------- */
+:root {
+  color-scheme: light;
+  --bg: #f3f4f6;
+  --surface: #ffffff;
+  --surface-2: #eceef2;
+  --border: #d5d9e0;
+  --text: #161a20;
+  --muted: #5b6572;
+  --accent: #587000;
+  --accent-fg: #ffffff;
+  --accent-2: #0f7f76;
+  --danger: #c23b3b;
+  --ok: #1f8a55;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0e1116;
+  --surface: #151a21;
+  --surface-2: #1d232c;
+  --border: #2a323d;
+  --text: #e6e9ee;
+  --muted: #98a2b1;
+  --accent: #c6dc2e;
+  --accent-fg: #141800;
+  --accent-2: #4db6ac;
+  --danger: #f27b7b;
+  --ok: #5cc98b;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-border: var(--border);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-2: var(--accent-2);
+  --color-danger: var(--danger);
+  --color-ok: var(--ok);
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", sans-serif;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+body {
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+/* Rolagem discreta, no estilo de aplicativo desktop */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Componentes base (convenções: botão primário único por seção, secundário,
+   discreto e destrutivo; alvos de clique de pelo menos 32 px).
+   --------------------------------------------------------------------------- */
+@layer components {
+  .btn {
+    @apply inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md border border-transparent px-3.5 text-sm font-medium transition-colors select-none disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-sm {
+    @apply h-8 px-3 text-xs;
+  }
+  .btn-primary {
+    @apply bg-accent text-accent-fg hover:brightness-110 active:brightness-95;
+  }
+  .btn-secondary {
+    @apply border-border bg-surface text-text hover:bg-surface-2;
+  }
+  .btn-ghost {
+    @apply text-muted hover:bg-surface-2 hover:text-text;
+  }
+  .btn-danger {
+    @apply border-danger/50 text-danger hover:bg-danger/10;
+  }
+  .btn-danger-solid {
+    @apply bg-danger text-white hover:brightness-110;
+  }
+  .card {
+    @apply rounded-lg border border-border bg-surface;
+  }
+  .input {
+    @apply h-9 w-full rounded-md border border-border bg-surface px-3 text-sm text-text transition-colors placeholder:text-muted/70 hover:border-muted/60 focus:border-accent focus:outline-none disabled:opacity-60;
+  }
+  .badge {
+    @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium;
+  }
+  .badge-accent {
+    @apply bg-accent/15 text-accent;
+  }
+  .badge-muted {
+    @apply bg-surface-2 text-muted;
+  }
+  .notice {
+    @apply rounded-md border px-3 py-2 text-sm;
+  }
+  .notice-danger {
+    @apply border-danger/40 bg-danger/10 text-danger;
+  }
+  .notice-info {
+    @apply border-border bg-surface-2 text-muted;
+  }
+  .nav-link {
+    @apply relative flex h-9 items-center gap-3 rounded-md px-3 text-sm font-medium text-muted transition-colors hover:bg-surface-2 hover:text-text;
+  }
+  .nav-link.router-link-active {
+    @apply bg-surface-2 text-text;
+  }
+  .nav-link.router-link-active::before {
+    content: "";
+    @apply absolute bottom-2 left-0 top-2 w-[3px] rounded-full bg-accent;
+  }
+  .nav-link.router-link-active svg {
+    color: var(--accent);
+  }
+  select.input {
+    @apply cursor-pointer appearance-none pr-9;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238b95a5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.6rem center;
+  }
+  .section-title {
+    @apply text-base font-semibold tracking-tight;
+  }
+  .help {
+    @apply text-sm leading-relaxed text-muted;
+  }
+}
