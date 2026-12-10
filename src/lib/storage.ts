@@ -11,6 +11,7 @@ export const STORAGE_KEYS = {
   pageSize: "lb.pageSize",
   statsUnits: "lb.statsUnits",
   roulette: "lb.roulette",
+  sound: "lb.sound",
 } as const;
 
 type StorageKey = (typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS];

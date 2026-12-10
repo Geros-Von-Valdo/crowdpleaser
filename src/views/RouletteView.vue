@@ -8,7 +8,8 @@ import { useLazyPosters } from "../composables/useLazyPosters";
 import { posterAtWidth } from "../lib/posters";
 import { displayName } from "../lib/profile";
 import { DEFAULT_CONFIG } from "../lib/recommend";
-import { FOCUS_LEVELS, pickPerson, pickWeighted, random, wheelTarget, type Participant } from "../lib/roulette";
+import { FOCUS_LEVELS, pickPerson, pickWeighted, random, SPIN_EASE, wheelTarget, type Participant } from "../lib/roulette";
+import { bezierAt, clack, fanfare, muted, tick } from "../lib/sound";
 import { usePostersStore } from "../stores/posters";
 import { useProfilesStore } from "../stores/profiles";
 import { useRouletteStore } from "../stores/roulette";
@@ -74,11 +75,36 @@ async function spin() {
   if (picked === null) return;
   spinning.value = true;
   r.winner = null;
-  r.angle = wheelTarget(r.angle, keys.indexOf(picked), keys.length, 5, random() * 2 - 1);
-  await new Promise((ok) => setTimeout(ok, SPIN_MS + 150));
+  const from = r.angle;
+  const to = wheelTarget(from, keys.indexOf(picked), keys.length, 5, random() * 2 - 1);
+  clack();
+  r.angle = to;
+  await ticksUntilStop(from, to, 360 / keys.length);
   spinning.value = false;
   r.winner = picked;
+  fanfare();
 }
+/** Acompanha a roda (mesma curva do CSS) e faz um tique a cada fatia que passa pelo ponteiro. */
+function ticksUntilStop(from: number, to: number, slice: number): Promise<void> {
+  return new Promise((done) => {
+    if (!SPIN_MS) return done();
+    const start = performance.now();
+    let last = Math.floor(from / slice);
+    const frame = (now: number) => {
+      const t = Math.min(1, (now - start) / SPIN_MS);
+      const angle = from + (to - from) * bezierAt(t, ...SPIN_EASE);
+      const cur = Math.floor(angle / slice);
+      if (cur !== last) {
+        last = cur;
+        tick(0.6 + 0.4 * (1 - t));
+      }
+      if (t < 1) requestAnimationFrame(frame);
+      else setTimeout(done, 150);
+    };
+    requestAnimationFrame(frame);
+  });
+}
+
 function go(step: 1 | 2 | 3) {
   r.step = step;
   nextTick(() => document.getElementById("roulette-step")?.scrollIntoView({ block: "start", behavior: reduced ? "auto" : "smooth" }));
@@ -177,7 +203,17 @@ const steps = computed(() => [
 
 <template>
   <section>
-    <PageHeader :title="$t('roulette.title')" :description="$t('roulette.subtitle')" />
+    <PageHeader :title="$t('roulette.title')" :description="$t('roulette.subtitle')">
+      <button
+        class="btn btn-secondary !px-2.5"
+        :aria-pressed="!muted"
+        :title="muted ? $t('roulette.soundOn') : $t('roulette.soundOff')"
+        :aria-label="muted ? $t('roulette.soundOn') : $t('roulette.soundOff')"
+        @click="muted = !muted"
+      >
+        <Icon :name="muted ? 'volumeOff' : 'volume'" :size="17" />
+      </button>
+    </PageHeader>
 
     <EmptyState v-if="!profiles.profiles.length && !r.extras.length" icon="dice" :title="$t('group.addFirst')" :text="$t('group.addFirstText')">
       <RouterLink to="/perfis" class="btn btn-primary">{{ $t("group.goProfiles") }}</RouterLink>
@@ -197,7 +233,8 @@ const steps = computed(() => [
             <span
               class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-lg font-semibold tabular-nums"
               :class="r.step === st.n ? 'bg-accent text-accent-fg' : 'bg-surface-2 text-text'"
-            >{{ st.n }}</span>
+              ><span class="font-display text-2xl font-extrabold leading-none">{{ st.n }}</span></span
+            >
             <span class="min-w-0">
               <span class="block text-base font-semibold">{{ $t(st.label) }}</span>
               <span class="block truncate text-xs text-muted">{{ st.n === 1 && winner ? $t("roulette.chooses", { name: winner.name }) : $t(st.hint) }}</span>
@@ -209,6 +246,7 @@ const steps = computed(() => [
       <p v-if="error" class="notice notice-danger mb-4" role="alert">{{ error }}</p>
 
       <div id="roulette-step" class="scroll-mt-4">
+        <Transition name="page" mode="out-in">
         <!-- 1. roleta -->
         <div v-if="r.step === 1" class="grid items-start gap-6 lg:grid-cols-[minmax(0,30rem)_1fr]">
           <div class="mx-auto w-full max-w-[30rem]">
@@ -221,12 +259,11 @@ const steps = computed(() => [
 
           <div class="space-y-4">
             <!-- resultado -->
-            <div v-if="winner && !spinning" class="card border-accent/60 bg-accent/[0.06] p-5" role="status">
+            <div v-if="winner && !spinning" :key="r.winner ?? ''" class="card marquee border-accent/60 bg-accent/[0.06] p-5" role="status">
               <div class="flex items-center gap-4">
                 <Avatar :src="winner.avatarUrl" :name="winner.name" :size="56" class="ring-2 ring-accent ring-offset-2 ring-offset-surface" />
                 <div class="min-w-0">
-                  <div class="text-xs font-medium uppercase tracking-wide text-muted">{{ $t("roulette.result") }}</div>
-                  <div class="truncate text-2xl font-semibold tracking-tight">{{ $t("roulette.chooses", { name: winner.name }) }}</div>
+                  <div class="font-display truncate text-4xl font-extrabold leading-tight tracking-wide">{{ $t("roulette.chooses", { name: winner.name }) }}</div>
                   <div v-if="winner.profileId === null" class="text-xs text-muted">{{ $t("roulette.noLetterboxd") }}</div>
                 </div>
               </div>
@@ -392,6 +429,7 @@ const steps = computed(() => [
             <p v-else-if="searched" class="help mt-3">{{ $t("roulette.lookupNone") }}</p>
           </Panel>
         </div>
+        </Transition>
       </div>
     </template>
   </section>

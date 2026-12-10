@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import type { Participant } from "../lib/roulette";
+import { SPIN_EASE, type Participant } from "../lib/roulette";
 
 /**
  * Roda da roleta: uma fatia por pessoa, ponteiro fixo no topo. Quem gira é a tela (muda `angle`);
@@ -9,6 +9,7 @@ import type { Participant } from "../lib/roulette";
 const props = defineProps<{ people: Participant[]; angle: number; duration: number; winner: string | null; spinning: boolean }>();
 
 const R = 100;
+const EASE = `cubic-bezier(${SPIN_EASE.join(",")})`;
 const point = (deg: number, r = R) => {
   const a = (deg * Math.PI) / 180;
   return `${(r * Math.sin(a)).toFixed(3)} ${(-r * Math.cos(a)).toFixed(3)}`;
@@ -29,7 +30,7 @@ const slices = computed(() => {
     return { key: p.key, path, color: `var(--chart-${(i % 6) + 1})`, text: label(p.name, max), textTransform, extra: p.profileId === null };
   });
 });
-const fontSize = computed(() => (props.people.length > 12 ? 7 : props.people.length > 8 ? 8.5 : 10));
+const fontSize = computed(() => (props.people.length > 12 ? 8.5 : props.people.length > 8 ? 10 : 12.5));
 </script>
 
 <template>
@@ -40,7 +41,7 @@ const fontSize = computed(() => (props.people.length > 12 ? 7 : props.people.len
     </svg>
     <div
       class="h-full w-full rounded-full shadow-lg ring-4 ring-border"
-      :style="{ transform: `rotate(${angle}deg)`, transition: `transform ${duration}ms cubic-bezier(0.15, 0.7, 0.1, 1)` }"
+      :style="{ transform: `rotate(${angle}deg)`, transition: `transform ${duration}ms ${EASE}` }"
     >
       <svg viewBox="-102 -102 204 204" class="h-full w-full" role="img" :aria-label="people.map((p) => p.name).join(', ')">
         <template v-for="s in slices" :key="s.key">
@@ -51,7 +52,8 @@ const fontSize = computed(() => (props.people.length > 12 ? 7 : props.people.len
             text-anchor="middle"
             dominant-baseline="central"
             :font-size="fontSize"
-            font-weight="600"
+            font-weight="800"
+            style="font-family: var(--font-display); letter-spacing: 0.02em"
             :font-style="s.extra ? 'italic' : 'normal'"
             fill="#fff"
             stroke="rgba(0,0,0,0.45)"

@@ -1,3 +1,6 @@
+/** Curva do giro da roda (CSS `cubic-bezier`): começa rápido e para devagar. */
+export const SPIN_EASE = [0.15, 0.7, 0.1, 1] as const;
+
 /** Quanto o gosto de quem saiu na roleta pesa nas sugestões (fatia do peso total). */
 export const FOCUS_LEVELS = [
   { id: "light", share: 0.4 },
