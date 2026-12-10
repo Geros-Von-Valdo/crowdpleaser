@@ -93,6 +93,9 @@ export default {
     lastDownload: "last download on {when}",
   },
   sync: {
+    cancel: "Cancel this download",
+    cancelAll: "Cancel downloads",
+    cancelAllHint: "Stops the current download and empties the queue. What was already saved stays.",
     steps: { profile: "Read profile data", watched: "Import watched films", watchlist: "Import watchlist", saving: "Save" },
     items: "{count} of {expected} films · page {page}",
     itemsNoTotal: "{count} films · page {page}",

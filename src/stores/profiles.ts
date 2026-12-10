@@ -2,6 +2,7 @@ import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { api, errorText, onEvent, SETTINGS } from "../api";
+import { isAppError } from "../lib/errors";
 import { t } from "../i18n";
 import { fmtEta, type StepView } from "../lib/format";
 import { guessUsername } from "../lib/profile";
@@ -148,6 +149,18 @@ export const useProfilesStore = defineStore("profiles", () => {
     return turn;
   }
 
+  /** Cancela o download de um perfil: tira da fila ou interrompe o que está baixando. */
+  function cancelSync(username: string) {
+    if (queue.value.includes(username)) dequeue(username);
+    else if (syncing.value[username]) void api.cancelSync(username).catch(() => {});
+  }
+
+  /** Cancela tudo: esvazia a fila e interrompe o download em andamento. */
+  function cancelAll() {
+    queue.value = [];
+    if (Object.keys(syncing.value).length) void api.cancelSync(null).catch(() => {});
+  }
+
   /** Tira da fila um pedido que ainda não começou. */
   function dequeue(username: string) {
     queue.value = queue.value.filter((u) => u !== username);
@@ -164,6 +177,7 @@ export const useProfilesStore = defineStore("profiles", () => {
       void load().catch(() => {});
       return true;
     } catch (e) {
+      if (isAppError(e) && e.code === "cancelled") return false; // cancelado pela pessoa: não é erro
       const msg = errorText(e);
       error.value = msg;
       failures.value = { ...failures.value, [username]: msg };
@@ -310,7 +324,7 @@ export const useProfilesStore = defineStore("profiles", () => {
 
   return {
     profiles, syncing, queue, failures, recentlyAdded, checking, checkingAll, error, mainId, main, ordered, others,
-    busy, setMain, init, load, add, resync, syncAll, dequeue, check, checkAll, remove,
+    busy, setMain, init, load, add, resync, syncAll, dequeue, cancelSync, cancelAll, check, checkAll, remove,
     checkQueue, checkCurrent, checkStep, checkRun, checkPct, changedProfiles, stopChecks, dismissCheckRun, syncChanged,
   };
 });

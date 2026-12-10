@@ -92,15 +92,14 @@ const summary = computed(() => {
       >
         <Icon name="scan" :size="16" :class="store.checkingAll ? 'animate-pulse' : ''" />
       </button>
-      <button
-        v-if="store.profiles.length"
-        class="btn btn-secondary"
-        :disabled="store.busy"
-        :title="$t('profiles.syncAllHint')"
-        @click="store.syncAll()"
-      >
-        <Icon name="refresh" :size="16" :class="store.busy ? 'animate-spin' : ''" />
-        {{ store.busy ? $t("profiles.syncingAll", { n: store.queue.length + Object.keys(store.syncing).length }) : $t("profiles.syncAll") }}
+      <!-- baixando: o mesmo lugar vira "Cancelar" (fila + download em andamento) -->
+      <button v-if="store.busy" class="btn btn-secondary" :title="$t('sync.cancelAllHint')" @click="store.cancelAll()">
+        <Icon name="refresh" :size="16" class="animate-spin" />
+        {{ $t("profiles.syncingAll", { n: store.queue.length + Object.keys(store.syncing).length }) }}
+        <span class="ml-1 flex items-center gap-1 border-l border-border pl-2 text-danger"><Icon name="x" :size="14" />{{ $t("common.cancel") }}</span>
+      </button>
+      <button v-else-if="store.profiles.length" class="btn btn-secondary" :title="$t('profiles.syncAllHint')" @click="store.syncAll()">
+        <Icon name="refresh" :size="16" />{{ $t("profiles.syncAll") }}
       </button>
       <button class="btn btn-secondary" @click="ui.dataOpen = true">
         <Icon name="database" :size="16" />{{ $t("profiles.data") }}

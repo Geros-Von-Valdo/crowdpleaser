@@ -93,6 +93,9 @@ export default {
     lastDownload: "dernier téléchargement le {when}",
   },
   sync: {
+    cancel: "Annuler ce téléchargement",
+    cancelAll: "Annuler les téléchargements",
+    cancelAllHint: "Arrête le téléchargement en cours et vide la file. Ce qui était déjà enregistré reste.",
     steps: { profile: "Lire les données du profil", watched: "Importer les films vus", watchlist: "Importer la watchlist", saving: "Enregistrer" },
     items: "{count} films sur {expected} · page {page}",
     itemsNoTotal: "{count} films · page {page}",

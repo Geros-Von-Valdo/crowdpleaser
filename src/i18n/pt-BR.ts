@@ -93,6 +93,9 @@ export default {
     lastDownload: "último download em {when}",
   },
   sync: {
+    cancel: "Cancelar este download",
+    cancelAll: "Cancelar downloads",
+    cancelAllHint: "Para o download em andamento e esvazia a fila. O que já estava salvo continua.",
     steps: { profile: "Ler dados do perfil", watched: "Importar filmes assistidos", watchlist: "Importar watchlist", saving: "Salvar" },
     items: "{count} de {expected} filmes · página {page}",
     itemsNoTotal: "{count} filmes · página {page}",

@@ -102,7 +102,12 @@ const confirming = ref(false);
     <div v-if="detail" class="mt-4">
       <div class="mb-1.5 flex items-baseline justify-between gap-3 text-sm">
         <span class="min-w-0 truncate">{{ detail.current?.label }}</span>
-        <span class="font-semibold tabular-nums text-accent">{{ detail.pct }}%</span>
+        <span class="flex items-center gap-2">
+          <span class="font-semibold tabular-nums text-accent">{{ detail.pct }}%</span>
+          <button class="btn btn-ghost btn-sm h-7 !px-2" :title="$t('sync.cancel')" @click="store.cancelSync(profile.username)">
+            <Icon name="x" :size="14" />{{ $t("common.cancel") }}
+          </button>
+        </span>
       </div>
       <ProgressBar :value="detail.pct" :label="detail.current?.label" />
       <p v-if="detail.current?.detail" class="mt-1.5 text-xs text-muted">{{ detail.current.detail }}</p>

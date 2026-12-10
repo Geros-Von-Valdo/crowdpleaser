@@ -96,6 +96,7 @@ const current = computed(() => Object.keys(store.syncing)[0] ?? null);
             {{ progress[current].label }}<template v-if="progress[current].detail"> · {{ progress[current].detail }}</template>
           </span>
           <span v-if="current && progress[current]" class="ml-auto font-semibold tabular-nums text-accent">{{ progress[current].pct ?? 0 }}%</span>
+          <button class="btn btn-secondary btn-sm" @click="store.cancelAll()"><Icon name="x" :size="14" />{{ $t("sync.cancelAll") }}</button>
         </div>
         <ProgressBar v-if="current" :value="progress[current]?.pct ?? null" :label="current" />
         <div class="text-xs text-muted">

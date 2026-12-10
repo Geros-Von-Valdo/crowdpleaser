@@ -100,6 +100,36 @@ impl ProfileTurn {
     }
 }
 
+/// Cancelar o download de perfil em andamento (botão "Cancelar"). Quem baixa registra o
+/// username em `begin` e corre o download contra `notify`; `cancel` acorda quem está baixando.
+#[derive(Default)]
+pub struct SyncCancel {
+    current: std::sync::Mutex<Option<String>>,
+    pub notify: tokio::sync::Notify,
+}
+
+impl SyncCancel {
+    pub fn begin(&self, username: &str) {
+        *self.current.lock().unwrap_or_else(|e| e.into_inner()) = Some(username.to_string());
+    }
+    pub fn end(&self) {
+        *self.current.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+    /// Cancela o download de `username` (ou o que estiver rodando, se `None`). `true` se havia um.
+    pub fn cancel(&self, username: Option<&str>) -> bool {
+        let cur = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        let hit = match (cur.as_deref(), username) {
+            (Some(c), Some(u)) => c == u,
+            (Some(_), None) => true,
+            _ => false,
+        };
+        if hit {
+            self.notify.notify_waiters();
+        }
+        hit
+    }
+}
+
 impl Letterboxd {
     pub fn new() -> AppResult<Self> {
         Ok(Self(Client::new(LIST_DELAY)?, ProfileTurn::default()))

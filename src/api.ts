@@ -37,6 +37,8 @@ export const api = {
   addProfile: (input: string) => invoke<ProfileSummary>("add_profile", { input }),
   /** `full`: relê a lista inteira em vez de só as novidades */
   syncProfile: (id: number, full = false) => invoke<ProfileSummary>("sync_profile", { id, full }),
+  /** cancela o download em andamento (`username` = só se for ele) */
+  cancelSync: (username: string | null = null) => invoke<boolean>("cancel_sync", { username }),
   removeProfile: (id: number) => invoke<void>("remove_profile", { id }),
   /** Uma requisição: confirma que o perfil existe e conta os filmes no site. */
   checkProfile: (id: number) => invoke<ProfileSummary>("check_profile", { id }),

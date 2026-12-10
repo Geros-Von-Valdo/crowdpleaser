@@ -1,6 +1,6 @@
 //! Perfis: adicionar, sincronizar, verificar, listar e remover.
 
-use super::{events, imdb_import, Db, Letterboxd};
+use super::{events, imdb_import, Db, Letterboxd, SyncCancel};
 use crate::error::{AppError, AppResult};
 use crate::scraper::{
     parse::{parse_film_list, parse_profile, parse_username},
@@ -8,7 +8,7 @@ use crate::scraper::{
 };
 use crate::store::{self, ProfileCheck, ProfileSummary};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -31,8 +31,11 @@ fn remember_error(db: &Db, username: &str, e: &AppError) {
 
 async fn sync_user(app: &AppHandle, db: &Db, lb: &Letterboxd, username: &str, full: bool) -> AppResult<ProfileSummary> {
     let result = download(app, db, lb, username, full).await;
+    // cancelar não é erro do perfil: nada fica registrado
     if let Err(e) = &result {
-        remember_error(db, username, e);
+        if *e != AppError::Cancelled {
+            remember_error(db, username, e);
+        }
     }
     result
 }
@@ -55,7 +58,18 @@ async fn download(app: &AppHandle, db: &Db, lb: &Letterboxd, username: &str, ful
     } else {
         Some(db.with(|c| store::watched_items(c, username))?)
     };
-    let data = scrape_profile(&lb.0, username, known.as_deref(), &emit).await?;
+    // O download pode ser cancelado (botão "Cancelar") enquanto lê as páginas; a gravação, rápida, não.
+    let cancel = app.state::<SyncCancel>();
+    let stop = cancel.notify.notified();
+    tokio::pin!(stop);
+    stop.as_mut().enable();
+    cancel.begin(username);
+    let scraped = tokio::select! {
+        r = scrape_profile(&lb.0, username, known.as_deref(), &emit) => r,
+        _ = &mut stop => Err(AppError::Cancelled),
+    };
+    cancel.end();
+    let data = scraped?;
 
     let found = data.watched.len() + data.watchlist.len();
     emit(Progress { stage: SyncStage::Saving, page: 0, count: found, expected: None });
@@ -159,4 +173,10 @@ pub async fn list_profiles(app: AppHandle) -> AppResult<Vec<ProfileSummary>> {
 #[tauri::command]
 pub async fn remove_profile(app: AppHandle, id: i64) -> AppResult<()> {
     super::blocking(&app, move |db| db.with(|c| store::remove_profile(c, id))).await
+}
+
+/// Cancela o download de perfil em andamento (`username` = só se for ele). `true` se havia um.
+#[tauri::command]
+pub fn cancel_sync(cancel: State<'_, SyncCancel>, username: Option<String>) -> bool {
+    cancel.cancel(username.as_deref())
 }

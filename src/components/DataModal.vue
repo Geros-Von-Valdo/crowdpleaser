@@ -61,10 +61,19 @@ const showImdbSteps = computed(() => imdb.running || ["finished", "error", "stop
               <span v-if="sync" class="text-xs font-semibold tabular-nums text-accent">{{ sync.pct }}%</span>
               <ProfileStatus v-else :profile="p" :checking="profiles.checking.has(p.id)" />
               <button
+                v-if="sync || profiles.queue.includes(p.username)"
+                class="btn btn-ghost btn-sm !px-2 hover:!text-danger"
+                :title="$t('sync.cancel')"
+                :aria-label="$t('sync.cancel')"
+                @click="profiles.cancelSync(p.username)"
+              >
+                <Icon name="x" :size="15" />
+              </button>
+              <button
+                v-else
                 class="btn btn-ghost btn-sm !px-2"
                 :title="$t('profiles.resync')"
                 :aria-label="$t('profiles.resync')"
-                :disabled="!!sync"
                 @click="profiles.resync(p)"
               >
                 <Icon name="refresh" :size="15" />

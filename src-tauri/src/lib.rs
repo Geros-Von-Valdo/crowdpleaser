@@ -9,7 +9,7 @@ mod scraper;
 mod share;
 mod store;
 
-use commands::{Db, Jobs, Letterboxd};
+use commands::{Db, Jobs, Letterboxd, SyncCancel};
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -24,6 +24,7 @@ pub fn run() {
             let reader = db::open_reader(&path)?; // depois de `open`: o arquivo e o schema já existem
             app.manage(Jobs::default());
             app.manage(Letterboxd::new()?);
+            app.manage(SyncCancel::default());
             app.manage(Db::new(writer, reader, path));
             // Ícone da janela/barra de tarefas definido em tempo de execução: não depende do ícone
             // embutido no .exe (que o Windows guarda em cache e só muda ao recompilar).
@@ -37,6 +38,7 @@ pub fn run() {
             // perfis
             commands::profiles::add_profile,
             commands::profiles::sync_profile,
+            commands::profiles::cancel_sync,
             commands::profiles::list_profiles,
             commands::profiles::remove_profile,
             commands::profiles::check_profile,
