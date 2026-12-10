@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    letterbox_group_hug_lib::run()
+    crowdpleaser_lib::run()
 }

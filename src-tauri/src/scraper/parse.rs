@@ -2,6 +2,7 @@
 //! para que mudanças no site sejam corrigidas em um lugar só.
 //! Testados contra HTMLs reais salvos em `tests/fixtures/`.
 
+use crate::error::{AppError, AppResult};
 use scraper::{Html, Selector};
 use serde::Serialize;
 
@@ -36,9 +37,25 @@ fn sel(s: &str) -> Selector {
     Selector::parse(s).expect("seletor CSS inválido")
 }
 
+/// Primeiro segmento de URL que NÃO é um perfil (rotas fixas do Letterboxd).
+const RESERVED: &[&str] = &[
+    "film", "films", "lists", "list", "members", "journal", "settings", "pro", "about", "news", "apps", "search",
+    "activity", "sign-in", "create-account", "tag", "tags", "reviews", "review", "contact", "faq", "legal", "api",
+    "crew", "actor", "director", "studio", "genre", "country", "language", "year", "decade", "store", "patrons",
+    "welcome", "rewind", "contributor", "podcast", "video", "feeds", "ajax", "static", "tmdb", "terms", "privacy",
+];
+
+/// Regra única do que pode ser um nome de usuário (busca manual e listas de pessoas).
+fn is_username(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 40
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        && !RESERVED.contains(&name.to_ascii_lowercase().as_str())
+}
+
 /// Aceita `usuario`, `@usuario`, `letterboxd.com/usuario/films/`, URL completa etc.
 /// Retorna o username em minúsculas (o Letterboxd ignora maiúsculas/minúsculas nas URLs).
-pub fn parse_username(input: &str) -> Result<String, String> {
+pub fn parse_username(input: &str) -> AppResult<String> {
     let mut s = input.trim();
     for prefix in ["https://", "http://"] {
         if let Some(rest) = s.strip_prefix(prefix) {
@@ -53,31 +70,31 @@ pub fn parse_username(input: &str) -> Result<String, String> {
     }
     let s = s.trim_start_matches(['/', '@']);
     let name = s.split(['/', '?', '#']).next().unwrap_or("");
-
-    const RESERVED: [&str; 8] = ["film", "films", "search", "members", "journal", "lists", "list", "settings"];
-    let valid = !name.is_empty()
-        && name.len() <= 40
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-    if !valid || RESERVED.contains(&name.to_lowercase().as_str()) {
-        return Err(format!("\"{}\" não parece ser um perfil do Letterboxd.", input.trim()));
+    if !is_username(name) {
+        return Err(AppError::InvalidProfile { input: input.trim().to_string() });
     }
-    Ok(name.to_lowercase())
+    Ok(name.to_ascii_lowercase())
+}
+
+/// Caminho da próxima página de uma lista paginada, se houver.
+fn next_page_href(doc: &Html) -> Option<String> {
+    doc.select(&sel(".pagination .paginate-nextprev a.next"))
+        .next()
+        .and_then(|e| e.value().attr("href"))
+        .map(str::to_string)
 }
 
 /// "Parasite (2019)" → ("Parasite", Some(2019))
 fn split_title_year(name: &str) -> (String, Option<i32>) {
-    if let Some(inner) = name.strip_suffix(')') {
-        if let Some(pos) = inner.rfind(" (") {
-            let y = &inner[pos + 2..];
-            if y.len() == 4 && y.chars().all(|c| c.is_ascii_digit()) {
-                return (inner[..pos].to_string(), y.parse().ok());
-            }
-        }
-    }
-    (name.to_string(), None)
+    let split = name.strip_suffix(')').and_then(|inner| {
+        let pos = inner.rfind(" (")?;
+        let y = &inner[pos + 2..];
+        (y.len() == 4 && y.chars().all(|c| c.is_ascii_digit())).then(|| (inner[..pos].to_string(), y.parse().ok()))
+    });
+    split.unwrap_or_else(|| (name.to_string(), None))
 }
 
-pub fn parse_profile(html: &str) -> Result<ProfileInfo, String> {
+pub fn parse_profile(html: &str) -> AppResult<ProfileInfo> {
     let doc = Html::parse_document(html);
 
     let username = doc
@@ -93,7 +110,7 @@ pub fn parse_profile(html: &str) -> Result<ProfileInfo, String> {
                 .and_then(|u| u.trim_end_matches('/').rsplit('/').next())
                 .map(str::to_string)
         })
-        .ok_or("Não consegui ler os dados do perfil (o HTML mudou ou a página não é um perfil).")?;
+        .ok_or(AppError::ProfileUnreadable)?;
 
     let display_name = doc
         .select(&sel("h1.person-display-name .label"))
@@ -147,11 +164,7 @@ pub fn parse_film_list(html: &str) -> ListPage {
         items.push(ListItem { slug: slug.to_string(), title, year, rating, liked });
     }
 
-    let next_href = doc
-        .select(&sel(".pagination .paginate-nextprev a.next"))
-        .next()
-        .and_then(|e| e.value().attr("href"))
-        .map(str::to_string);
+    let next_href = next_page_href(&doc);
 
     let total = doc
         .select(&sel(".js-watchlist-count"))
@@ -162,6 +175,30 @@ pub fn parse_film_list(html: &str) -> ListPage {
         });
 
     ListPage { items, next_href, total }
+}
+
+/// ID do IMDb (`tt…`) linkado na página de um filme (`/film/<slug>/`), se houver.
+pub fn parse_film_imdb_id(html: &str) -> Option<String> {
+    let mut rest = html;
+    while let Some(pos) = rest.find("imdb.com/title/tt") {
+        let digits: String = rest[pos + 17..].chars().take_while(|c| c.is_ascii_digit()).collect();
+        if digits.len() >= 7 {
+            return Some(format!("tt{digits}"));
+        }
+        rest = &rest[pos + 17..];
+    }
+    None
+}
+
+/// Marca da atividade mais recente no RSS do perfil (`/<usuario>/rss/`): o `guid` do primeiro item.
+/// Muda quando a pessoa registra, avalia ou resenha um filme no diário.
+pub fn parse_rss_latest(xml: &str) -> Option<String> {
+    let item = &xml[xml.find("<item")?..];
+    let start = item.find("<guid")?;
+    let open_end = item[start..].find('>')? + start + 1;
+    let close = item[open_end..].find("</guid>")? + open_end;
+    let guid = item[open_end..close].trim();
+    (!guid.is_empty()).then(|| guid.to_string())
 }
 
 /// Uma pessoa numa lista de "seguindo"/"seguidores".
@@ -177,14 +214,6 @@ pub struct PeoplePage {
     pub people: Vec<Person>,
     pub next_href: Option<String>,
 }
-
-/// Primeiro segmento de URL que NÃO é um perfil (rotas fixas do Letterboxd).
-const RESERVED: &[&str] = &[
-    "film", "films", "lists", "list", "members", "journal", "settings", "pro", "about", "news", "apps", "search",
-    "activity", "sign-in", "create-account", "tag", "tags", "reviews", "review", "contact", "faq", "legal", "api",
-    "crew", "actor", "director", "studio", "genre", "country", "language", "year", "decade", "store", "patrons",
-    "welcome", "rewind", "contributor", "podcast", "video", "feeds", "ajax", "static", "tmdb", "terms", "privacy",
-];
 
 /// Lê uma página de `/<usuario>/following/` ou `/followers/`. Deliberadamente tolerante:
 /// pega qualquer link `/<usuario>/` dentro do conteúdo (fora de cabeçalho, rodapé e menus),
@@ -206,11 +235,7 @@ pub fn parse_people_list(html: &str, owner: &str) -> PeoplePage {
         let href = a.value().attr("href").unwrap_or("");
         let href = href.strip_prefix("https://letterboxd.com").unwrap_or(href);
         let Some(name) = href.strip_prefix('/').and_then(|r| r.strip_suffix('/')) else { continue };
-        if name.is_empty()
-            || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-            || RESERVED.contains(&name.to_ascii_lowercase().as_str())
-            || name.eq_ignore_ascii_case(owner)
-        {
+        if !is_username(name) || name.eq_ignore_ascii_case(owner) {
             continue;
         }
         let username = name.to_ascii_lowercase();
@@ -232,11 +257,7 @@ pub fn parse_people_list(html: &str, owner: &str) -> PeoplePage {
         }
     }
 
-    let next_href = doc
-        .select(&sel(".pagination .paginate-nextprev a.next"))
-        .next()
-        .and_then(|e| e.value().attr("href"))
-        .map(str::to_string);
+    let next_href = next_page_href(&doc);
     PeoplePage { people, next_href }
 }
 
@@ -268,6 +289,24 @@ mod tests {
         assert_eq!(p.people[0].display_name.as_deref(), Some("Ana Souza"));
         assert_eq!(p.people[0].avatar_url.as_deref(), Some("https://a.ltrbxd.com/ana.jpg"));
         assert_eq!(p.next_href.as_deref(), Some("/owner/following/page/2/"));
+    }
+
+    #[test]
+    fn film_page_imdb_link() {
+        let html = r#"<p class="text-link"><a href="https://www.imdb.com/title/tt0241527/maindetails" data-track-action="IMDb">IMDb</a>
+            <a href="https://www.themoviedb.org/movie/671/">TMDB</a></p>"#;
+        assert_eq!(parse_film_imdb_id(html).as_deref(), Some("tt0241527"));
+        assert_eq!(parse_film_imdb_id("<a href='https://imdb.com/title/tt/'>x</a>"), None);
+        assert_eq!(parse_film_imdb_id("<html></html>"), None);
+    }
+
+    #[test]
+    fn rss_latest_guid() {
+        let xml = r#"<?xml version="1.0"?><rss><channel><title>x</title><guid>canal</guid>
+            <item><title>Her, 2013 - ★★★★</title><guid isPermaLink="false">letterboxd-review-123</guid></item>
+            <item><guid isPermaLink="false">letterboxd-watch-99</guid></item></channel></rss>"#;
+        assert_eq!(parse_rss_latest(xml).as_deref(), Some("letterboxd-review-123"));
+        assert_eq!(parse_rss_latest("<rss><channel></channel></rss>"), None);
     }
 
     #[test]

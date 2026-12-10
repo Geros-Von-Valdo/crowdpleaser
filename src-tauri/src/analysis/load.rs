@@ -22,10 +22,39 @@ pub struct FilmInfo {
     pub runtime: Option<i32>,
     pub genres: Vec<String>,
     pub directors: Vec<String>,
-    pub countries: Vec<String>,
-    pub languages: Vec<String>,
+    /// elenco principal, na ordem dos créditos
+    pub actors: Vec<String>,
     /// false = ainda não buscamos gêneros/diretores deste filme
     pub has_details: bool,
+    /// o elenco já foi procurado (pode ter vindo vazio)
+    pub has_cast: bool,
+}
+
+/// O mínimo de um filme que as telas precisam para listar, linkar e mostrar o pôster.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilmBrief {
+    pub id: i64,
+    pub slug: String,
+    pub imdb_id: Option<String>,
+    pub title: String,
+    pub year: Option<i32>,
+    pub poster_url: Option<String>,
+    pub avg_rating: Option<f64>,
+}
+
+impl From<&FilmInfo> for FilmBrief {
+    fn from(f: &FilmInfo) -> Self {
+        FilmBrief {
+            id: f.id,
+            slug: f.slug.clone(),
+            imdb_id: f.imdb_id.clone(),
+            title: f.title.clone(),
+            year: f.year,
+            poster_url: f.poster_url.clone(),
+            avg_rating: f.avg_rating,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -51,6 +80,11 @@ pub struct Dataset {
 }
 
 impl Dataset {
+    /// Posição do perfil em `profiles` (o "índice do membro" usado nas análises).
+    pub fn member_index(&self, profile_id: i64) -> Option<usize> {
+        self.profiles.iter().position(|p| p.id == profile_id)
+    }
+
     pub fn links_of(&self, profile_id: i64, status: Status) -> Vec<&Link> {
         self.links.iter().filter(|l| l.profile_id == profile_id && l.status == status).collect()
     }
@@ -115,7 +149,8 @@ pub fn load(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Dataset> {
     {
         let mut st = conn.prepare(&format!(
             "SELECT id, slug, title, year, poster_url, avg_rating, runtime,
-                    (details_fetched_at IS NOT NULL AND details_error IS NULL), imdb_id
+                    (details_fetched_at IS NOT NULL AND details_error IS NULL), imdb_id,
+                    cast_fetched_at IS NOT NULL
              FROM film WHERE id IN ({in_group})"
         ))?;
         let rows = st.query_map([], |r| {
@@ -129,10 +164,10 @@ pub fn load(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Dataset> {
                 runtime: r.get(6)?,
                 genres: vec![],
                 directors: vec![],
-                countries: vec![],
-                languages: vec![],
+                actors: vec![],
                 has_details: r.get::<_, i64>(7)? != 0,
                 imdb_id: r.get(8)?,
+                has_cast: r.get::<_, i64>(9)? != 0,
             })
         })?;
         for f in rows {
@@ -161,15 +196,12 @@ pub fn load(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Dataset> {
     )?;
     load_names(
         conn,
-        &format!("SELECT film_id, name FROM film_country WHERE film_id IN ({in_group}) ORDER BY name"),
+        &format!(
+            "SELECT fa.film_id, p.name FROM film_actor fa JOIN person p ON p.id = fa.person_id
+             WHERE fa.film_id IN ({in_group}) ORDER BY fa.film_id, fa.ord"
+        ),
         &mut films,
-        |f, n| f.countries.push(n),
-    )?;
-    load_names(
-        conn,
-        &format!("SELECT film_id, code FROM film_language WHERE film_id IN ({in_group}) ORDER BY code"),
-        &mut films,
-        |f, n| f.languages.push(n),
+        |f, n| f.actors.push(n),
     )?;
 
     Ok(Dataset { profiles, films, links })

@@ -1,8 +1,7 @@
 //! Sugestões de filmes para um grupo. Tudo configurável via `RecommendConfig`.
 
 use super::affinity::{director_affinity, genre_affinity};
-use super::load::{load, Status};
-use rusqlite::Connection;
+use super::load::{Dataset, FilmBrief, FilmInfo, Status};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -41,6 +40,10 @@ pub struct RecommendConfig {
     pub max_runtime: Option<i32>,
     pub excluded_genres: Vec<String>,
     pub limit: usize,
+    /// Roleta: perfil cujo gosto e watchlist pesam mais (filmes que ele já viu ficam de fora)
+    pub focus: Option<i64>,
+    /// fatia (0..0.95) do peso total que fica com `focus`; o resto se divide entre os demais
+    pub focus_share: f64,
 }
 
 impl Default for RecommendConfig {
@@ -61,15 +64,34 @@ impl Default for RecommendConfig {
             max_runtime: None,
             excluded_genres: vec![],
             limit: 30,
+            focus: None,
+            focus_share: 0.6,
         }
     }
 }
 
+/// Tipo de motivo de uma sugestão.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReasonKind {
+    /// quantos membros têm na watchlist
+    Watchlist,
+    /// ninguém do grupo viu
+    Unseen,
+    /// quantos já viram
+    Seen,
+    /// afinidade de gênero (0–100)
+    Genres,
+    /// diretores que o grupo já assistiu
+    Director,
+    /// nota do IMDb (0–10)
+    Rating,
+}
+
 /// Motivo estruturado (o texto é montado no front, no idioma escolhido).
-/// kind: watchlist | unseen | seen | genres | director | rating
 #[derive(Debug, Clone, Serialize)]
 pub struct Reason {
-    pub kind: &'static str,
+    pub kind: ReasonKind,
     pub count: usize,
     pub total: usize,
     pub names: String,
@@ -77,21 +99,17 @@ pub struct Reason {
 }
 
 impl Reason {
-    fn new(kind: &'static str) -> Self {
+    fn new(kind: ReasonKind) -> Self {
         Reason { kind, count: 0, total: 0, names: String::new(), value: 0.0 }
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Suggestion {
-    pub id: i64,
-    pub slug: String,
-    pub imdb_id: Option<String>,
-    pub title: String,
-    pub year: Option<i32>,
-    pub poster_url: Option<String>,
-    pub avg_rating: Option<f64>,
+    /// id, slug, título, ano, pôster, nota… (achatados no mesmo objeto JSON)
+    #[serde(flatten)]
+    pub film: FilmBrief,
     pub runtime: Option<i32>,
     pub genres: Vec<String>,
     pub directors: Vec<String>,
@@ -128,35 +146,47 @@ fn fmt_names(names: &[String]) -> String {
     names.join(", ")
 }
 
-pub fn recommend(conn: &Connection, ids: &[i64], cfg: &RecommendConfig) -> rusqlite::Result<Recommendation> {
-    let ds = load(conn, ids)?;
+/// Sugestões para o grupo de `ds` (carregado uma vez e reaproveitado pela comparação).
+pub fn recommend_dataset(ds: &Dataset, cfg: &RecommendConfig) -> Recommendation {
     let n = ds.profiles.len();
-    let empty = Recommendation { candidates: vec![], unseen: vec![], pool_size: 0, missing_details: 0 };
     if n == 0 {
-        return Ok(empty);
+        return Recommendation { candidates: vec![], unseen: vec![], pool_size: 0, missing_details: 0 };
     }
 
     let genre_aff: Vec<HashMap<String, f64>> =
-        ds.profiles.iter().map(|p| genre_affinity(&ds, p.id, cfg.use_ratings)).collect();
+        ds.profiles.iter().map(|p| genre_affinity(ds, p.id, cfg.use_ratings)).collect();
     let dir_aff: Vec<HashMap<String, f64>> =
-        ds.profiles.iter().map(|p| director_affinity(&ds, p.id, cfg.use_ratings)).collect();
+        ds.profiles.iter().map(|p| director_affinity(ds, p.id, cfg.use_ratings)).collect();
 
     // por filme: quem viu / quem tem na watchlist (índices dos membros)
     let mut seen: HashMap<i64, Vec<usize>> = HashMap::new();
     let mut wish: HashMap<i64, Vec<usize>> = HashMap::new();
     for l in &ds.links {
-        let Some(i) = ds.profiles.iter().position(|p| p.id == l.profile_id) else { continue };
+        let Some(i) = ds.member_index(l.profile_id) else { continue };
         match l.status {
             Status::Watched => seen.entry(l.film_id).or_default().push(i),
             Status::Watchlist => wish.entry(l.film_id).or_default().push(i),
         }
     }
 
+    // Peso de cada membro: todos iguais, ou `focus` com `focus_share` do total (Roleta).
+    let focus = cfg.focus.and_then(|id| ds.member_index(id));
+    let member_w: Vec<f64> = (0..n)
+        .map(|i| match focus {
+            Some(f) if n > 1 && i == f => {
+                let share = cfg.focus_share.clamp(0.0, 0.95);
+                (share * (n - 1) as f64 / (1.0 - share)).max(f64::MIN_POSITIVE)
+            }
+            _ => 1.0,
+        })
+        .collect();
+    let member_sum: f64 = member_w.iter().sum();
+
     let weight_sum = cfg.weight_watchlist + cfg.weight_genre + cfg.weight_rating + cfg.weight_director;
 
     // 1ª passada: componentes de cada candidato. `None` = ainda não sabemos (sem gêneros/diretores/nota).
     struct Draft<'a> {
-        film: &'a super::load::FilmInfo,
+        film: &'a FilmInfo,
         pending: Vec<usize>,
         seers: Vec<usize>,
         genre: Option<f64>,
@@ -172,7 +202,10 @@ pub fn recommend(conn: &Connection, ids: &[i64], cfg: &RecommendConfig) -> rusql
         let seers = seen.get(fid).cloned().unwrap_or_default();
         let pending: Vec<usize> = wishers.iter().copied().filter(|i| !seers.contains(i)).collect();
 
-        if pending.len() < cfg.min_watchlist.max(1) || seers.len() > cfg.max_seen {
+        if pending.len() < cfg.min_watchlist.max(1)
+            || seers.len() > cfg.max_seen
+            || focus.is_some_and(|f| seers.contains(&f))
+        {
             continue;
         }
         if cfg.year_min.zip(film.year).is_some_and(|(min, y)| y < min)
@@ -195,9 +228,11 @@ pub fn recommend(conn: &Connection, ids: &[i64], cfg: &RecommendConfig) -> rusql
                 })
                 .collect();
             match cfg.genre_mode {
-                GenreMode::Mean => member.iter().sum::<f64>() / n as f64,
+                GenreMode::Mean => member.iter().zip(&member_w).map(|(a, w)| a * w).sum::<f64>() / member_sum,
                 GenreMode::Min => member.iter().cloned().fold(f64::MAX, f64::min),
-                GenreMode::Majority => member.iter().filter(|a| **a >= cfg.like_threshold).count() as f64 / n as f64,
+                GenreMode::Majority => {
+                    member.iter().zip(&member_w).filter(|(a, _)| **a >= cfg.like_threshold).map(|(_, w)| w).sum::<f64>() / member_sum
+                }
             }
         });
 
@@ -210,9 +245,9 @@ pub fn recommend(conn: &Connection, ids: &[i64], cfg: &RecommendConfig) -> rusql
             .collect();
         let director = (!film.directors.is_empty()).then(|| {
             (0..n)
-                .map(|i| film.directors.iter().map(|d| dir_aff[i].get(d).copied().unwrap_or(0.0)).fold(0.0, f64::max))
+                .map(|i| member_w[i] * film.directors.iter().map(|d| dir_aff[i].get(d).copied().unwrap_or(0.0)).fold(0.0, f64::max))
                 .sum::<f64>()
-                / n as f64
+                / member_sum
         });
 
         drafts.push(Draft { film, pending, seers, genre, director, known_directors, rating: film.avg_rating.map(rating_norm) });
@@ -232,7 +267,7 @@ pub fn recommend(conn: &Connection, ids: &[i64], cfg: &RecommendConfig) -> rusql
         let genre_score = d.genre.unwrap_or(mean_genre);
         let dir_score = d.director.unwrap_or(mean_dir);
         let rating_score = d.rating.unwrap_or(mean_rating);
-        let wish_score = d.pending.len() as f64 / n as f64;
+        let wish_score = d.pending.iter().map(|i| member_w[*i]).sum::<f64>() / member_sum;
         let seen_frac = d.seers.len() as f64 / n as f64;
 
         let raw = cfg.weight_watchlist * wish_score
@@ -250,31 +285,25 @@ pub fn recommend(conn: &Connection, ids: &[i64], cfg: &RecommendConfig) -> rusql
             count: d.pending.len(),
             total: n,
             names: fmt_names(&watchlist_by),
-            ..Reason::new("watchlist")
+            ..Reason::new(ReasonKind::Watchlist)
         }];
         reasons.push(if seen_by.is_empty() {
-            Reason::new("unseen")
+            Reason::new(ReasonKind::Unseen)
         } else {
-            Reason { count: seen_by.len(), total: n, names: fmt_names(&seen_by), ..Reason::new("seen") }
+            Reason { count: seen_by.len(), total: n, names: fmt_names(&seen_by), ..Reason::new(ReasonKind::Seen) }
         });
         if d.genre.is_some() {
-            reasons.push(Reason { names: fmt_names(&film.genres), value: (genre_score * 100.0).round(), ..Reason::new("genres") });
+            reasons.push(Reason { names: fmt_names(&film.genres), value: (genre_score * 100.0).round(), ..Reason::new(ReasonKind::Genres) });
         }
         if !d.known_directors.is_empty() {
-            reasons.push(Reason { names: fmt_names(&d.known_directors), ..Reason::new("director") });
+            reasons.push(Reason { names: fmt_names(&d.known_directors), ..Reason::new(ReasonKind::Director) });
         }
         if let Some(r) = film.avg_rating {
-            reasons.push(Reason { value: ((r * 2.0) * 10.0).round() / 10.0, ..Reason::new("rating") });
+            reasons.push(Reason { value: ((r * 2.0) * 10.0).round() / 10.0, ..Reason::new(ReasonKind::Rating) });
         }
 
         all.push(Suggestion {
-            id: film.id,
-            slug: film.slug.clone(),
-            imdb_id: film.imdb_id.clone(),
-            title: film.title.clone(),
-            year: film.year,
-            poster_url: film.poster_url.clone(),
-            avg_rating: film.avg_rating,
+            film: film.into(),
             runtime: film.runtime,
             genres: film.genres.clone(),
             directors: film.directors.clone(),
@@ -289,46 +318,29 @@ pub fn recommend(conn: &Connection, ids: &[i64], cfg: &RecommendConfig) -> rusql
 
     all.sort_by(|a, b| {
         b.score
-            .partial_cmp(&a.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
+            .total_cmp(&a.score)
             .then_with(|| b.watchlist_by.len().cmp(&a.watchlist_by.len()))
-            .then_with(|| a.title.cmp(&b.title))
+            .then_with(|| a.film.title.cmp(&b.film.title))
     });
 
     let pool_size = all.len();
     let limit = cfg.limit.max(1);
-    let unseen: Vec<Suggestion> = all.iter().filter(|s| s.seen_by.is_empty()).take(limit).map(clone_suggestion).collect();
+    let unseen: Vec<Suggestion> = all.iter().filter(|s| s.seen_by.is_empty()).take(limit).cloned().collect();
     all.truncate(limit);
 
-    Ok(Recommendation { candidates: all, unseen, pool_size, missing_details: missing })
-}
-
-fn clone_suggestion(s: &Suggestion) -> Suggestion {
-    Suggestion {
-        id: s.id,
-        slug: s.slug.clone(),
-        imdb_id: s.imdb_id.clone(),
-        title: s.title.clone(),
-        year: s.year,
-        poster_url: s.poster_url.clone(),
-        avg_rating: s.avg_rating,
-        runtime: s.runtime,
-        genres: s.genres.clone(),
-        directors: s.directors.clone(),
-        watchlist_by: s.watchlist_by.clone(),
-        seen_by: s.seen_by.clone(),
-        genre_affinity: s.genre_affinity,
-        score: s.score,
-        reasons: s.reasons.clone(),
-        has_details: s.has_details,
-    }
+    Recommendation { candidates: all, unseen, pool_size, missing_details: missing }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::analysis::testutil::*;
+    use crate::analysis::{load::load, testutil::*};
     use crate::db;
+    use rusqlite::Connection;
+
+    fn recommend(conn: &Connection, ids: &[i64], cfg: &RecommendConfig) -> rusqlite::Result<Recommendation> {
+        Ok(recommend_dataset(&load(conn, ids)?, cfg))
+    }
 
     /// Grupo de 3 que gosta de terror/ficção; cenários de watchlist variados.
     fn setup() -> (Connection, Vec<i64>) {
@@ -364,7 +376,7 @@ mod tests {
     }
 
     fn slugs(v: &[Suggestion]) -> Vec<&str> {
-        v.iter().map(|s| s.slug.as_str()).collect()
+        v.iter().map(|s| s.film.slug.as_str()).collect()
     }
 
     #[test]
@@ -380,7 +392,7 @@ mod tests {
         let top = &r.candidates[0];
         assert!(top.score > r.candidates[1].score);
         assert_eq!(top.seen_by.len(), 0);
-        assert!(top.reasons.iter().any(|x| x.kind == "unseen"));
+        assert!(top.reasons.iter().any(|x| x.kind == ReasonKind::Unseen));
         assert!(top.genre_affinity.unwrap() > 0.9);
     }
 
@@ -424,14 +436,14 @@ mod tests {
         };
         let r = recommend(&conn, &ids, &only_genre).unwrap();
         // romcom: só o Caio assistiu Romance (afinidade relativa 1/3) → média ≈ 11%
-        let romcom = r.candidates.iter().find(|s| s.slug == "romcom").unwrap();
+        let romcom = r.candidates.iter().find(|s| s.film.slug == "romcom").unwrap();
         assert!((romcom.score - 11.11).abs() < 0.1, "{}", romcom.score);
-        assert_eq!(r.candidates[0].slug, "alien-like");
+        assert_eq!(r.candidates[0].film.slug, "alien-like");
 
         for mode in [GenreMode::Min, GenreMode::Majority] {
             let cfg = RecommendConfig { genre_mode: mode, ..only_genre.clone() };
             let r = recommend(&conn, &ids, &cfg).unwrap();
-            assert_eq!(r.candidates[0].slug, "alien-like");
+            assert_eq!(r.candidates[0].film.slug, "alien-like");
         }
 
         // pesos zerados não dividem por zero
@@ -450,7 +462,7 @@ mod tests {
         watchlist(&conn, ids[1], f);
         let r = recommend(&conn, &ids, &RecommendConfig::default()).unwrap();
         assert_eq!(r.missing_details, 1);
-        let s = r.candidates.iter().find(|s| s.slug == "nodetails").unwrap();
+        let s = r.candidates.iter().find(|s| s.film.slug == "nodetails").unwrap();
         assert_eq!(s.genre_affinity, None);
     }
 
@@ -463,14 +475,25 @@ mod tests {
             watchlist(&conn, *p, f); // todos querem, sem detalhes
         }
         let r = recommend(&conn, &ids, &RecommendConfig::default()).unwrap();
-        let pos = |slug: &str| r.candidates.iter().position(|s| s.slug == slug).unwrap();
+        let pos = |slug: &str| r.candidates.iter().position(|s| s.film.slug == slug).unwrap();
         // mesmo com a watchlist cheia, quem não tem detalhes não passa à frente de quem o grupo claramente curte
         assert!(pos("alien-like") < pos("nodetails"));
         let alien = &r.candidates[pos("alien-like")];
-        let dir = alien.reasons.iter().find(|x| x.kind == "director").unwrap();
+        let dir = alien.reasons.iter().find(|x| x.kind == ReasonKind::Director).unwrap();
         assert_eq!(dir.names, "Carpenter");
         // sem diretor conhecido não há motivo de direção
-        assert!(r.candidates[pos("nodetails")].reasons.iter().all(|x| x.kind != "director" && x.kind != "genres"));
+        assert!(r.candidates[pos("nodetails")].reasons.iter().all(|x| x.kind != ReasonKind::Director && x.kind != ReasonKind::Genres));
+    }
+
+    #[test]
+    fn json_shape_matches_the_front() {
+        let (conn, ids) = setup();
+        let r = recommend(&conn, &ids, &RecommendConfig::default()).unwrap();
+        let v = serde_json::to_value(&r.candidates[0]).unwrap();
+        // o filme vem achatado no mesmo objeto, como o tipo `Suggestion` do front espera
+        assert_eq!(v["slug"], "alien-like");
+        assert!(v.get("film").is_none() && v.get("posterUrl").is_some() && v.get("watchlistBy").is_some());
+        assert_eq!(v["reasons"][0]["kind"], "watchlist");
     }
 
     #[test]
@@ -484,5 +507,35 @@ mod tests {
     fn config_deserializes_partial_json() {
         let c: RecommendConfig = serde_json::from_str(r#"{"maxSeen":2,"genreMode":"min"}"#).unwrap();
         assert_eq!((c.max_seen, c.genre_mode, c.limit), (2, GenreMode::Min, 30));
+    }
+
+    #[test]
+    fn focus_favors_that_member_and_drops_what_they_saw() {
+        let conn = db::open_in_memory().unwrap();
+        let (ana, bia, caio) = (profile(&conn, "ana"), profile(&conn, "bia"), profile(&conn, "caio"));
+        let h = film(&conn, "hist_h", 2000, &["Horror"], &[], 4.0);
+        let c = film(&conn, "hist_c", 2000, &["Comedy"], &[], 4.0);
+        watched(&conn, ana, h, Some(5.0));
+        watched(&conn, bia, c, Some(5.0));
+        watched(&conn, caio, c, Some(5.0));
+        let horror = film(&conn, "horror", 2010, &["Horror"], &[], 3.5);
+        let comedy = film(&conn, "comedy", 2010, &["Comedy"], &[], 3.5);
+        let seen = film(&conn, "seen_by_ana", 2010, &["Horror"], &[], 3.5);
+        for f in [horror, comedy] {
+            watchlist(&conn, ana, f);
+            watchlist(&conn, bia, f);
+        }
+        watchlist(&conn, bia, seen);
+        watched(&conn, ana, seen, None);
+
+        let ids = [ana, bia, caio];
+        let base = recommend(&conn, &ids, &RecommendConfig::default()).unwrap();
+        assert_eq!(slugs(&base.candidates)[0], "comedy"); // a maioria gosta de comédia
+        assert!(slugs(&base.candidates).contains(&"seen_by_ana"));
+
+        let cfg = RecommendConfig { focus: Some(ana), ..Default::default() };
+        let r = recommend(&conn, &ids, &cfg).unwrap();
+        assert_eq!(slugs(&r.candidates)[0], "horror"); // o gosto da Ana pesa mais
+        assert!(!slugs(&r.candidates).contains(&"seen_by_ana"));
     }
 }

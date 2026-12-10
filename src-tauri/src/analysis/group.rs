@@ -1,36 +1,10 @@
 //! Comparação entre vários perfis: interseções, compatibilidade e divergências.
 
 use super::affinity::{cosine, director_affinity, genre_shares};
-use super::load::{load, Dataset, FilmInfo, ProfileRef, Status};
+use super::load::{load, Dataset, FilmBrief, ProfileRef, Status};
 use rusqlite::Connection;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FilmBrief {
-    pub id: i64,
-    pub slug: String,
-    pub imdb_id: Option<String>,
-    pub title: String,
-    pub year: Option<i32>,
-    pub poster_url: Option<String>,
-    pub avg_rating: Option<f64>,
-}
-
-impl From<&FilmInfo> for FilmBrief {
-    fn from(f: &FilmInfo) -> Self {
-        FilmBrief {
-            id: f.id,
-            slug: f.slug.clone(),
-            imdb_id: f.imdb_id.clone(),
-            title: f.title.clone(),
-            year: f.year,
-            poster_url: f.poster_url.clone(),
-            avg_rating: f.avg_rating,
-        }
-    }
-}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -44,6 +18,8 @@ pub struct Comparison {
     pub watched_by_all: usize,
     pub group_genres: Vec<GroupGenre>,
     pub disagreements: Vec<Disagreement>,
+    /// filmes em que todos que deram nota concordam (diferença de até meia estrela)
+    pub agreements: Vec<Disagreement>,
     /// média do match entre todos os pares (None com menos de 2 pessoas)
     pub group_match: Option<f64>,
 }
@@ -162,13 +138,20 @@ pub struct MemberRating {
     pub rating: f64,
 }
 
+/// Tamanho das listas devolvidas.
 const OVERLAP_LIMIT: usize = 100;
+const GROUP_GENRES_LIMIT: usize = 12;
+const DISAGREEMENTS_LIMIT: usize = 15;
+/// diferença máxima de nota (estrelas) para contar como concordância
+const MAX_AGREE_SPREAD: f64 = 0.5;
+/// Diferença mínima de nota (em estrelas) para contar como divergência.
+const MIN_SPREAD: f64 = 1.0;
 
 fn sort_overlaps(list: &mut Vec<Overlap>) {
     list.sort_by(|a, b| {
         b.count
             .cmp(&a.count)
-            .then_with(|| b.film.avg_rating.partial_cmp(&a.film.avg_rating).unwrap_or(std::cmp::Ordering::Equal))
+            .then_with(|| b.film.avg_rating.unwrap_or(f64::MIN).total_cmp(&a.film.avg_rating.unwrap_or(f64::MIN)))
             .then_with(|| a.film.title.cmp(&b.film.title))
     });
     list.truncate(OVERLAP_LIMIT);
@@ -198,14 +181,18 @@ fn overlaps(ds: &Dataset, sets: &[HashSet<i64>], min_members: usize) -> Vec<Over
 }
 
 pub fn compare(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Comparison> {
-    let ds = load(conn, ids)?;
+    Ok(compare_dataset(&load(conn, ids)?))
+}
+
+/// Mesma coisa, a partir de dados já carregados (para reaproveitar a carga com o recomendador).
+pub fn compare_dataset(ds: &Dataset) -> Comparison {
     let n = ds.profiles.len();
 
     // por membro: filme → nota (assistidos) e conjunto da watchlist
     let mut watched: Vec<HashMap<i64, Option<f64>>> = vec![HashMap::new(); n];
     let mut wishlist: Vec<HashSet<i64>> = vec![HashSet::new(); n];
     for l in &ds.links {
-        let Some(i) = ds.profiles.iter().position(|p| p.id == l.profile_id) else { continue };
+        let Some(i) = ds.member_index(l.profile_id) else { continue };
         match l.status {
             Status::Watched => {
                 watched[i].insert(l.film_id, l.rating);
@@ -221,9 +208,9 @@ pub fn compare(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Comparison> {
         .collect();
 
     let shares: Vec<HashMap<String, f64>> =
-        ds.profiles.iter().map(|p| genre_shares(&ds, p.id, true)).collect();
+        ds.profiles.iter().map(|p| genre_shares(ds, p.id, true)).collect();
     let dir_aff: Vec<HashMap<String, f64>> =
-        ds.profiles.iter().map(|p| director_affinity(&ds, p.id, true)).collect();
+        ds.profiles.iter().map(|p| director_affinity(ds, p.id, true)).collect();
 
     let mut pairs = Vec::new();
     for i in 0..n {
@@ -238,7 +225,8 @@ pub fn compare(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Comparison> {
                 })
                 .collect();
             let genre_cos = cosine(&shares[i], &shares[j]);
-            let parts = match_parts(&diffs, genre_cos, cosine(&dir_aff[i], &dir_aff[j]), shared.len(), watched[i].len().min(watched[j].len()));
+            let smaller_library = watched[i].len().min(watched[j].len());
+            let parts = match_parts(&diffs, genre_cos, cosine(&dir_aff[i], &dir_aff[j]), shared.len(), smaller_library);
             pairs.push(PairStat {
                 match_pct: match_percent(&parts),
                 match_parts: parts,
@@ -247,7 +235,7 @@ pub fn compare(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Comparison> {
                 shared_watched: shared.len(),
                 jaccard: if union > 0 { shared.len() as f64 / union as f64 } else { 0.0 },
                 shared_watchlist: pending[i].intersection(&pending[j]).count(),
-                genre_similarity: cosine(&shares[i], &shares[j]),
+                genre_similarity: genre_cos,
                 avg_rating_diff: (!diffs.is_empty()).then(|| diffs.iter().sum::<f64>() / diffs.len() as f64),
             });
         }
@@ -273,11 +261,12 @@ pub fn compare(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Comparison> {
             GroupGenre { name: g.clone(), shares: v, mean }
         })
         .collect();
-    group_genres.sort_by(|a, b| b.mean.partial_cmp(&a.mean).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.name.cmp(&b.name)));
-    group_genres.truncate(12);
+    group_genres.sort_by(|a, b| b.mean.total_cmp(&a.mean).then_with(|| a.name.cmp(&b.name)));
+    group_genres.truncate(GROUP_GENRES_LIMIT);
 
-    // maiores divergências de nota
+    // maiores divergências (e concordâncias) de nota
     let mut disagreements: Vec<Disagreement> = Vec::new();
+    let mut agreements: Vec<Disagreement> = Vec::new();
     for (fid, film) in &ds.films {
         let ratings: Vec<MemberRating> = (0..n)
             .filter_map(|i| {
@@ -289,25 +278,39 @@ pub fn compare(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Comparison> {
         }
         let max = ratings.iter().map(|r| r.rating).fold(f64::MIN, f64::max);
         let min = ratings.iter().map(|r| r.rating).fold(f64::MAX, f64::min);
-        if max - min >= 1.0 {
+        if max - min >= MIN_SPREAD {
             disagreements.push(Disagreement { film: film.into(), ratings, spread: max - min });
+        } else if max - min <= MAX_AGREE_SPREAD {
+            agreements.push(Disagreement { film: film.into(), ratings, spread: max - min });
         }
     }
-    disagreements.sort_by(|a, b| b.spread.partial_cmp(&a.spread).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.film.title.cmp(&b.film.title)));
-    disagreements.truncate(15);
+    disagreements.sort_by(|a, b| b.spread.total_cmp(&a.spread).then_with(|| a.film.title.cmp(&b.film.title)));
+    disagreements.truncate(DISAGREEMENTS_LIMIT);
+    // mais gente concordando primeiro; depois a menor diferença e a nota mais alta
+    let mean = |d: &Disagreement| d.ratings.iter().map(|r| r.rating).sum::<f64>() / d.ratings.len() as f64;
+    agreements.sort_by(|a, b| {
+        b.ratings
+            .len()
+            .cmp(&a.ratings.len())
+            .then_with(|| a.spread.total_cmp(&b.spread))
+            .then_with(|| mean(b).total_cmp(&mean(a)))
+            .then_with(|| a.film.title.cmp(&b.film.title))
+    });
+    agreements.truncate(DISAGREEMENTS_LIMIT);
 
     let group_match = (!pairs.is_empty()).then(|| (pairs.iter().map(|p| p.match_pct).sum::<f64>() / pairs.len() as f64).round());
 
-    Ok(Comparison {
+    Comparison {
         group_match,
-        watched_overlap: overlaps(&ds, &watched_sets, 2),
-        watchlist_overlap: overlaps(&ds, &pending, 2),
-        profiles: ds.profiles,
+        watched_overlap: overlaps(ds, &watched_sets, 2),
+        watchlist_overlap: overlaps(ds, &pending, 2),
+        profiles: ds.profiles.clone(),
         pairs,
         watched_by_all,
         group_genres,
         disagreements,
-    })
+        agreements,
+    }
 }
 
 #[cfg(test)]
@@ -357,6 +360,8 @@ mod tests {
         assert_eq!(c.disagreements.len(), 1);
         assert_eq!(c.disagreements[0].film.slug, "f1");
         assert_eq!(c.disagreements[0].spread, 3.0);
+        assert!(c.agreements.iter().all(|a| a.spread <= MAX_AGREE_SPREAD && a.ratings.len() >= 2));
+        assert!(!c.agreements.iter().any(|a| a.film.slug == "f1"));
         assert!(!c.group_genres.is_empty());
     }
 

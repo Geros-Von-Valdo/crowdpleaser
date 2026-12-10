@@ -2,6 +2,7 @@ pub mod affinity;
 pub mod group;
 pub mod load;
 pub mod recommend;
+pub mod roulette;
 pub mod stats;
 
 #[cfg(test)]

@@ -1,9 +1,13 @@
 //! Apoio à exportação de imagens: baixa pôsteres como data URL (o canvas do front não pode ler
 //! imagens de outro domínio sem CORS) e grava o PNG final na pasta de Downloads.
 
+use crate::error::{AppError, AppResult};
+use crate::net;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use std::path::PathBuf;
-use tauri::{AppHandle, Manager};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 const MAX_IMAGE_BYTES: usize = 6 * 1024 * 1024;
 
@@ -29,7 +33,7 @@ pub fn safe_file_name(name: &str) -> String {
     format!("{}.png", if stem.is_empty() { "imagem" } else { stem })
 }
 
-fn unique_path(dir: &PathBuf, file: &str) -> PathBuf {
+fn unique_path(dir: &Path, file: &str) -> PathBuf {
     let first = dir.join(file);
     if !first.exists() {
         return first;
@@ -41,19 +45,23 @@ fn unique_path(dir: &PathBuf, file: &str) -> PathBuf {
         .expect("sequência infinita")
 }
 
-#[tauri::command]
-pub async fn fetch_image(url: String) -> Result<String, String> {
-    if !allowed_image_host(&url) {
-        return Err("endereço de imagem não permitido".into());
+/// Baixa uma imagem permitida e devolve como data URL. Redirecionamentos só são seguidos
+/// se continuarem dentro dos hosts permitidos.
+pub async fn fetch_as_data_url(url: &str) -> AppResult<String> {
+    if !allowed_image_host(url) {
+        return Err(AppError::ImageNotAllowed);
     }
-    let client = reqwest::Client::builder()
-        .user_agent("Mozilla/5.0 (compatible; LetterboxAnalyzer/0.1; projeto pessoal)")
-        .timeout(std::time::Duration::from_secs(20))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
+    let policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 || !allowed_image_host(attempt.url().as_str()) {
+            attempt.stop()
+        } else {
+            attempt.follow()
+        }
+    });
+    let client = net::build(net::builder(net::BROWSER_USER_AGENT, Duration::from_secs(20)).redirect(policy))?;
+    let resp = client.get(url).send().await?;
     if !resp.status().is_success() {
-        return Err(format!("HTTP {}", resp.status().as_u16()));
+        return Err(AppError::Network { detail: format!("HTTP {}", resp.status().as_u16()) });
     }
     let mime = resp
         .headers()
@@ -62,28 +70,29 @@ pub async fn fetch_image(url: String) -> Result<String, String> {
         .unwrap_or("image/jpeg")
         .to_string();
     if !mime.starts_with("image/") {
-        return Err("a resposta não é uma imagem".into());
+        return Err(AppError::NotAnImage);
     }
-    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+    if resp.content_length().is_some_and(|n| n as usize > MAX_IMAGE_BYTES) {
+        return Err(AppError::ImageTooLarge);
+    }
+    let bytes = resp.bytes().await?;
     if bytes.len() > MAX_IMAGE_BYTES {
-        return Err("imagem grande demais".into());
+        return Err(AppError::ImageTooLarge);
     }
     Ok(format!("data:{mime};base64,{}", STANDARD.encode(&bytes)))
 }
 
-/// Grava o PNG (base64, com ou sem prefixo `data:`) em Downloads e devolve o caminho final.
-#[tauri::command]
-pub fn save_image(app: AppHandle, name: String, data: String) -> Result<String, String> {
-    let b64 = data.split_once("base64,").map(|(_, b)| b).unwrap_or(&data);
-    let bytes = STANDARD.decode(b64.trim()).map_err(|e| format!("imagem inválida: {e}"))?;
+/// Grava o PNG (base64, com ou sem prefixo `data:`) em `dir` sem sobrescrever nada e devolve o caminho final.
+pub fn save_png(dir: &Path, name: &str, data: &str) -> AppResult<PathBuf> {
+    let b64 = data.split_once("base64,").map(|(_, b)| b).unwrap_or(data);
+    let bytes = STANDARD.decode(b64.trim()).map_err(|e| AppError::InvalidImage { detail: e.to_string() })?;
     if !bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-        return Err("os dados não são um PNG".into());
+        return Err(AppError::InvalidImage { detail: "not a PNG".into() });
     }
-    let dir = app.path().download_dir().or_else(|_| app.path().picture_dir()).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = unique_path(&dir, &safe_file_name(&name));
-    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-    Ok(path.to_string_lossy().into_owned())
+    std::fs::create_dir_all(dir)?;
+    let path = unique_path(dir, &safe_file_name(name));
+    std::fs::write(&path, bytes)?;
+    Ok(path)
 }
 
 #[cfg(test)]
@@ -102,6 +111,19 @@ mod tests {
         assert!(!allowed_image_host("https://media-amazon.com.evil.com/x.jpg"));
         assert!(!allowed_image_host("file:///etc/passwd"));
         assert!(!allowed_image_host("lixo"));
+    }
+
+    #[test]
+    fn png_is_saved_without_overwriting() {
+        let dir = std::env::temp_dir().join(format!("lb-share-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let png = format!("data:image/png;base64,{}", STANDARD.encode([0x89, b'P', b'N', b'G', 1, 2, 3]));
+        let a = save_png(&dir, "Match", &png).unwrap();
+        let b = save_png(&dir, "Match", &png).unwrap();
+        assert_eq!(a.file_name().unwrap(), "Match.png");
+        assert_eq!(b.file_name().unwrap(), "Match-2.png");
+        assert!(save_png(&dir, "x", "data:image/png;base64,AAAA").is_err()); // não é PNG
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
