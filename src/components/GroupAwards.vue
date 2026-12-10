@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
+import { shortName } from "../lib/profile";
 import type { GroupAward } from "../types";
 import AvatarStack from "./AvatarStack.vue";
 import Icon from "./Icon.vue";
@@ -49,7 +50,7 @@ const people = (a: GroupAward) => a.profileIds.map((id, i) => ({ name: a.names[i
             <Icon :name="ICON[a.kind]" :size="14" class="shrink-0 text-accent" />
             <span class="font-display truncate">{{ $t(`awards.${a.kind}.title`) }}</span>
           </div>
-          <div class="truncate text-xs text-muted">{{ a.names.join(" & ") }} · <span class="tabular-nums">{{ value(a) }}</span></div>
+          <div class="truncate text-xs text-muted" :title="a.names.join(' & ')">{{ a.names.map((n) => shortName(n)).join(" & ") }} · <span class="tabular-nums">{{ value(a) }}</span></div>
         </div>
       </li>
     </ul>

@@ -40,13 +40,24 @@ fn jitter(max_ms: u64) -> Duration {
 /// Garante uma pausa mínima (+ variação) entre requisições sucessivas do mesmo cliente.
 pub struct Throttle {
     last: Mutex<Option<Instant>>,
+    /// pausa extra pedida por [`Throttle::rest`]: nenhuma requisição antes deste instante
+    not_before: std::sync::Mutex<Option<Instant>>,
     min_delay: Duration,
     jitter_ms: u64,
 }
 
 impl Throttle {
     pub fn new(min_delay_ms: u64, jitter_ms: u64) -> Self {
-        Self { last: Mutex::new(None), min_delay: Duration::from_millis(min_delay_ms), jitter_ms }
+        Self { last: Mutex::new(None), not_before: std::sync::Mutex::new(None), min_delay: Duration::from_millis(min_delay_ms), jitter_ms }
+    }
+
+    /// A próxima requisição só sai depois de `pause` a partir de agora (além da pausa normal).
+    pub fn rest(&self, pause: Duration) {
+        let mut nb = self.not_before.lock().unwrap_or_else(|e| e.into_inner());
+        let at = Instant::now() + pause;
+        if nb.is_none_or(|t| t < at) {
+            *nb = Some(at);
+        }
     }
 
     /// Espera o necessário desde a última chamada e marca o instante atual.
@@ -58,6 +69,10 @@ impl Throttle {
             if elapsed < wait {
                 tokio::time::sleep(wait - elapsed).await;
             }
+        }
+        let hold = *self.not_before.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(t) = hold {
+            tokio::time::sleep_until(t).await;
         }
         *last = Some(Instant::now());
     }

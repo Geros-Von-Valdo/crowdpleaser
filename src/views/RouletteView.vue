@@ -6,7 +6,7 @@ import { usePaging } from "../composables/usePaging";
 import { POOL, useGenreBoard } from "../composables/useGenreBoard";
 import { useLazyPosters } from "../composables/useLazyPosters";
 import { posterAtWidth } from "../lib/posters";
-import { displayName } from "../lib/profile";
+import { displayName, shortName } from "../lib/profile";
 import { DEFAULT_CONFIG } from "../lib/recommend";
 import { FOCUS_LEVELS, pickPerson, pickWeighted, random, SPIN_EASE, wheelTarget, type Participant } from "../lib/roulette";
 import { bezierAt, clack, fanfare, muted, tick } from "../lib/sound";
@@ -247,7 +247,7 @@ const steps = computed(() => [
             >
             <span class="min-w-0">
               <span class="block text-base font-semibold">{{ $t(st.label) }}</span>
-              <span class="block truncate text-xs text-muted">{{ st.n === 1 && winner ? $t("roulette.chooses", { name: winner.name }) : $t(st.hint) }}</span>
+              <span class="block truncate text-xs text-muted">{{ st.n === 1 && winner ? $t("roulette.chooses", { name: shortName(winner.name) }) : $t(st.hint) }}</span>
             </span>
           </button>
         </li>
@@ -274,13 +274,13 @@ const steps = computed(() => [
               <div class="flex items-center gap-4">
                 <Avatar :src="winner.avatarUrl" :name="winner.name" :size="56" class="ring-2 ring-accent ring-offset-2 ring-offset-surface" />
                 <div class="min-w-0">
-                  <div class="font-display truncate text-4xl font-bold leading-tight tracking-normal">{{ $t("roulette.chooses", { name: winner.name }) }}</div>
+                  <div class="font-display line-clamp-2 break-words text-4xl font-bold leading-tight tracking-normal" :title="winner.name">{{ $t("roulette.chooses", { name: shortName(winner.name, 24) }) }}</div>
                   <div v-if="winner.profileId === null" class="text-xs text-muted">{{ $t("roulette.noLetterboxd") }}</div>
                 </div>
               </div>
               <div class="mt-4 flex flex-wrap gap-2">
                 <button v-if="ids.length" class="btn btn-primary" @click="go(2)">
-                  {{ winner.profileId === null ? $t("roulette.toGroupSuggestions") : $t("roulette.toSuggestions", { name: winner.name }) }}<Icon name="chevron" :size="15" class="-rotate-90" />
+                  {{ winner.profileId === null ? $t("roulette.toGroupSuggestions") : $t("roulette.toSuggestions", { name: shortName(winner.name) }) }}<Icon name="chevron" :size="15" class="-rotate-90" />
                 </button>
                 <button v-if="ids.length" class="btn btn-secondary" @click="go(3)"><Icon name="search" :size="15" />{{ $t("roulette.toLookup") }}</button>
               </div>
@@ -291,11 +291,11 @@ const steps = computed(() => [
                 <li
                   v-for="p in people"
                   :key="p.key"
-                  class="flex items-center gap-2 rounded-full border border-border bg-surface py-1 pl-1 text-sm"
+                  class="flex min-w-0 items-center gap-2 rounded-full border border-border bg-surface py-1 pl-1 text-sm"
                   :class="p.profileId === null ? 'pr-1' : 'pr-3'"
                 >
                   <Avatar :src="p.avatarUrl" :name="p.name" :size="22" />
-                  <span :class="p.profileId === null ? 'italic' : ''">{{ p.name }}</span>
+                  <span class="max-w-44 truncate" :class="p.profileId === null ? 'italic' : ''" :title="p.name">{{ p.name }}</span>
                   <button
                     v-if="p.profileId === null"
                     class="btn btn-ghost btn-sm h-6 !px-1"
@@ -321,10 +321,10 @@ const steps = computed(() => [
             <Avatar v-if="winner" :src="winner.avatarUrl" :name="winner.name" :size="40" />
             <div class="min-w-0 flex-1 basis-56">
               <div class="font-semibold">
-                {{ winner && winner.profileId !== null ? $t("roulette.suggestionsFor", { name: winner.name }) : $t("roulette.suggestionsGroup") }}
+                {{ winner && winner.profileId !== null ? $t("roulette.suggestionsFor", { name: shortName(winner.name, 24) }) : $t("roulette.suggestionsGroup") }}
               </div>
               <div class="text-xs text-muted">
-                {{ winner && winner.profileId === null ? $t("roulette.extraWinnerHint", { name: winner.name }) : $t("roulette.suggestionsHint") }}
+                {{ winner && winner.profileId === null ? $t("roulette.extraWinnerHint", { name: shortName(winner.name) }) : $t("roulette.suggestionsHint") }}
               </div>
             </div>
             <div v-if="focusId !== null" class="flex items-center gap-2 text-sm">

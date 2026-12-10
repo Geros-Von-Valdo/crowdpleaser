@@ -12,6 +12,8 @@ export function describeError(e: AppError): string {
   switch (e.code) {
     case "blocked":
       return t(key, { site: e.site, reason: t(`errors.blockReason.${e.reason}`) });
+    case "coolingDown":
+      return t(key, { site: e.site, minutes: Math.max(1, Math.ceil(e.seconds / 60)) });
     case "imdbRefresh":
       return t(key, { cause: describeError(e.cause) });
     default:

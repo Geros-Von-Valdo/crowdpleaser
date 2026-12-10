@@ -3,8 +3,9 @@
 use super::{events, imdb_import, Db, Letterboxd, SyncCancel};
 use crate::error::{AppError, AppResult};
 use crate::scraper::{
+    http::PROFILE_REST,
     parse::{parse_film_list, parse_profile, parse_username},
-    sync::{latest_activity, scrape_profile, Progress, SyncStage},
+    sync::{latest_activity, scrape_profile, Known, Outcome, Progress, SyncStage},
 };
 use crate::store::{self, ProfileCheck, ProfileSummary};
 use serde::Serialize;
@@ -29,18 +30,21 @@ fn remember_error(db: &Db, username: &str, e: &AppError) {
     });
 }
 
-async fn sync_user(app: &AppHandle, db: &Db, lb: &Letterboxd, username: &str, full: bool) -> AppResult<ProfileSummary> {
-    let result = download(app, db, lb, username, full).await;
+async fn sync_user(app: &AppHandle, db: &Db, lb: &Letterboxd, username: &str, full: bool, check_first: bool) -> AppResult<ProfileSummary> {
+    let result = download(app, db, lb, username, full, check_first).await;
     // cancelar não é erro do perfil: nada fica registrado
     if let Err(e) = &result {
-        if *e != AppError::Cancelled {
+        // cancelar e a pausa pós-bloqueio (nada foi enviado) não são erros do perfil
+        if !matches!(e, AppError::Cancelled | AppError::CoolingDown { .. }) {
             remember_error(db, username, e);
         }
     }
     result
 }
 
-async fn download(app: &AppHandle, db: &Db, lb: &Letterboxd, username: &str, full: bool) -> AppResult<ProfileSummary> {
+/// Baixa (ou só confere, com `check_first`) um perfil. Em dia → só grava a conferência e devolve
+/// o perfil com `last_synced_at` igual ao de antes (o front sabe que nada foi baixado).
+async fn download(app: &AppHandle, db: &Db, lb: &Letterboxd, username: &str, full: bool, check_first: bool) -> AppResult<ProfileSummary> {
     let emit = |p: Progress| {
         let _ = app.emit(
             events::SYNC_PROGRESS,
@@ -53,11 +57,22 @@ async fn download(app: &AppHandle, db: &Db, lb: &Letterboxd, username: &str, ful
     let _turn = lb.1.lock().await;
     // Base da leitura incremental: o último download (a não ser que peçam ou já esteja na hora
     // de uma leitura completa).
-    let known = if full || db.with(|c| store::needs_full_sync(c, username))? {
+    let base = if full || db.with(|c| store::needs_full_sync(c, username))? {
         None
     } else {
-        Some(db.with(|c| store::watched_items(c, username))?)
+        db.with(|c| {
+            let Some(id) = store::profile_id_of(c, username)? else { return Ok(None) };
+            let p = store::get_profile(c, id)?;
+            Ok(Some((store::watched_items(c, username)?, store::watchlist_items(c, username)?, p)))
+        })?
     };
+    let known = base.as_ref().map(|(watched, watchlist, p)| Known {
+        watched,
+        watchlist,
+        films_count: p.synced_films_count,
+        watchlist_count: p.watchlist_count,
+        activity: p.synced_activity.as_deref(),
+    });
     // O download pode ser cancelado (botão "Cancelar") enquanto lê as páginas; a gravação, rápida, não.
     let cancel = app.state::<SyncCancel>();
     let stop = cancel.notify.notified();
@@ -65,11 +80,27 @@ async fn download(app: &AppHandle, db: &Db, lb: &Letterboxd, username: &str, ful
     stop.as_mut().enable();
     cancel.begin(username);
     let scraped = tokio::select! {
-        r = scrape_profile(&lb.0, username, known.as_deref(), &emit) => r,
+        r = scrape_profile(&lb.0, username, known.as_ref(), check_first, &emit) => r,
         _ = &mut stop => Err(AppError::Cancelled),
     };
     cancel.end();
-    let data = scraped?;
+    // Pausa antes do próximo perfil (ou do mesmo, se a pessoa cancelar e mandar de novo).
+    lb.0.rest(PROFILE_REST);
+    let data = match scraped? {
+        Outcome::Scraped(data) => data,
+        Outcome::UpToDate { info, watchlist_total, activity } => {
+            let check = ProfileCheck { films: info.films_count, watchlist: watchlist_total, activity };
+            let id = db
+                .with(|c| store::profile_id_of(c, username))?
+                .ok_or_else(|| AppError::ProfileNotFound { username: username.to_string() })?;
+            let summary = db.with(|c| {
+                store::record_profile_check(c, id, &check)?;
+                store::get_profile(c, id)
+            })?;
+            emit(Progress { stage: SyncStage::Done, page: 0, count: summary.watched_count as usize, expected: None });
+            return Ok(summary);
+        }
+    };
 
     let found = data.watched.len() + data.watchlist.len();
     emit(Progress { stage: SyncStage::Saving, page: 0, count: found, expected: None });
@@ -96,7 +127,7 @@ pub async fn add_profile(
     input: String,
 ) -> AppResult<ProfileSummary> {
     let username = parse_username(&input)?;
-    sync_user(&app, &db, &lb, &username, false).await
+    sync_user(&app, &db, &lb, &username, false, false).await
 }
 
 #[tauri::command]
@@ -106,9 +137,10 @@ pub async fn sync_profile(
     lb: State<'_, Letterboxd>,
     id: i64,
     full: Option<bool>,
+    check_first: Option<bool>,
 ) -> AppResult<ProfileSummary> {
     let username = db.with(|c| store::username_of(c, id))?;
-    sync_user(&app, &db, &lb, &username, full.unwrap_or(false)).await
+    sync_user(&app, &db, &lb, &username, full.unwrap_or(false), check_first.unwrap_or(false)).await
 }
 
 /// Verificação rápida (até 3 requisições pequenas: página do perfil, 1ª página da watchlist e RSS
@@ -157,7 +189,9 @@ pub async fn check_profile(app: AppHandle, db: State<'_, Db>, lb: State<'_, Lett
             store::get_profile(c, id)
         }),
         Err(e) => {
-            remember_error(&db, &username, &e);
+            if !matches!(e, AppError::CoolingDown { .. }) {
+                remember_error(&db, &username, &e);
+            }
             Err(e)
         }
     }

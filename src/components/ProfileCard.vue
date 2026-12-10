@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { displayName } from "../lib/profile";
+import { profileDiffs } from "../lib/profileHealth";
 import { syncSteps, useProfilesStore } from "../stores/profiles";
 import type { ProfileSummary } from "../types";
 import Avatar from "./Avatar.vue";
@@ -16,6 +17,9 @@ const sync = computed(() => store.syncing[props.profile.username]);
 const detail = computed(() => (sync.value ? syncSteps(sync.value) : null));
 const checking = computed(() => store.checking.has(props.profile.id));
 const confirming = ref(false);
+const cancelling = computed(() => store.cancelling.has(props.profile.username));
+/** a última conferência achou o perfil em dia e nada foi baixado */
+const skipped = computed(() => !sync.value && store.upToDate.has(props.profile.username) && !profileDiffs(props.profile).length);
 </script>
 
 <template>
@@ -57,8 +61,8 @@ const confirming = ref(false);
         <template v-if="!confirming">
           <button
             class="btn btn-secondary btn-sm"
-            :disabled="!!sync"
-            :title="$t('profiles.resyncHint')"
+            :disabled="!!sync || store.resting"
+            :title="store.resting ? $t('sync.wait') : $t('profiles.resyncHint')"
             @click="store.resync(profile, $event.shiftKey)"
           >
             <Icon name="refresh" :size="15" />{{ $t("profiles.resync") }}
@@ -99,13 +103,20 @@ const confirming = ref(false);
       </div>
     </div>
 
+    <div v-if="skipped" class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+      <span class="flex items-center gap-1.5"><Icon name="check" :size="13" class="text-accent" />{{ $t("profiles.upToDateSkipped") }}</span>
+      <button class="cursor-pointer font-medium text-text underline decoration-border underline-offset-2 hover:decoration-accent disabled:cursor-not-allowed disabled:opacity-50" :disabled="store.resting" @click="store.resync(profile, true)">
+        {{ $t("profiles.downloadAnyway") }}
+      </button>
+    </div>
+
     <div v-if="detail" class="mt-4">
       <div class="mb-1.5 flex items-baseline justify-between gap-3 text-sm">
         <span class="min-w-0 truncate">{{ detail.current?.label }}</span>
         <span class="flex items-center gap-2">
           <span class="font-semibold tabular-nums text-accent">{{ detail.pct }}%</span>
-          <button class="btn btn-ghost btn-sm h-7 !px-2" :title="$t('sync.cancel')" @click="store.cancelSync(profile.username)">
-            <Icon name="x" :size="14" />{{ $t("common.cancel") }}
+          <button class="btn btn-secondary btn-sm" :title="$t('sync.cancel')" :disabled="cancelling" @click="store.cancelSync(profile.username)">
+            <Icon name="x" :size="14" />{{ cancelling ? $t("sync.cancelling") : $t("common.cancel") }}
           </button>
         </span>
       </div>

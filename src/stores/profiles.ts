@@ -134,9 +134,22 @@ export const useProfilesStore = defineStore("profiles", () => {
   /** adicionados nesta sessão (para as sugestões mostrarem "adicionado" em vez de sumir) */
   const recentlyAdded = ref<Set<string>>(new Set());
   let chain: Promise<unknown> = Promise.resolve();
+  /** cancelamento pedido e ainda não concluído (o botão Cancelar não manda de novo) */
+  const cancelling = ref<Set<string>>(new Set());
+  /** alguns segundos depois de cancelar, ninguém começa download (contra cliques em rajada) */
+  const resting = ref(false);
+  let restTimer: ReturnType<typeof setTimeout> | undefined;
+  const REST_AFTER_CANCEL_MS = 4000;
+  function restAfterCancel() {
+    resting.value = true;
+    clearTimeout(restTimer);
+    restTimer = setTimeout(() => (resting.value = false), REST_AFTER_CANCEL_MS);
+  }
+  /** perfis que a conferência achou em dia (nada foi baixado); some ao baixar de novo */
+  const upToDate = ref<Set<string>>(new Set());
 
   function enqueue(username: string, task: () => Promise<unknown>): Promise<boolean> {
-    if (syncing.value[username] || queue.value.includes(username)) return Promise.resolve(false);
+    if (resting.value || syncing.value[username] || queue.value.includes(username)) return Promise.resolve(false);
     const { [username]: _, ...rest } = failures.value;
     failures.value = rest;
     queue.value = [...queue.value, username];
@@ -152,13 +165,21 @@ export const useProfilesStore = defineStore("profiles", () => {
   /** Cancela o download de um perfil: tira da fila ou interrompe o que está baixando. */
   function cancelSync(username: string) {
     if (queue.value.includes(username)) dequeue(username);
-    else if (syncing.value[username]) void api.cancelSync(username).catch(() => {});
+    else if (syncing.value[username] && !cancelling.value.has(username)) {
+      cancelling.value = new Set(cancelling.value).add(username);
+      restAfterCancel();
+      void api.cancelSync(username).catch(() => {});
+    }
   }
 
   /** Cancela tudo: esvazia a fila e interrompe o download em andamento. */
   function cancelAll() {
     queue.value = [];
-    if (Object.keys(syncing.value).length) void api.cancelSync(null).catch(() => {});
+    const running = Object.keys(syncing.value).filter((u) => !cancelling.value.has(u));
+    if (!running.length) return;
+    cancelling.value = new Set([...cancelling.value, ...running]);
+    restAfterCancel();
+    void api.cancelSync(null).catch(() => {});
   }
 
   /** Tira da fila um pedido que ainda não começou. */
@@ -186,6 +207,11 @@ export const useProfilesStore = defineStore("profiles", () => {
     } finally {
       const { [username]: _, ...rest } = syncing.value;
       syncing.value = rest;
+      if (cancelling.value.has(username)) {
+        const next = new Set(cancelling.value);
+        next.delete(username);
+        cancelling.value = next;
+      }
     }
   }
 
@@ -290,7 +316,7 @@ export const useProfilesStore = defineStore("profiles", () => {
 
   /** Atualiza (download incremental) só os perfis com mudanças. */
   function syncChanged() {
-    for (const p of changedProfiles.value) void resync(p);
+    for (const p of changedProfiles.value) void resync(p, false, false); // a verificação já achou mudança
   }
 
   /** `input` pode ser URL ou username. Entra na fila; resolve com true se o download deu certo. */
@@ -298,11 +324,25 @@ export const useProfilesStore = defineStore("profiles", () => {
     return enqueue(guessUsername(input), () => api.addProfile(input));
   }
 
-  function resync(p: ProfileSummary, full = false): Promise<boolean> {
-    return enqueue(p.username, () => api.syncProfile(p.id, full));
+  /**
+   * Atualiza um perfil num pedido só ao backend: ele confere (perfil, RSS e 1ª página da watchlist)
+   * e, se nada mudou, não baixa nada (fica em `upToDate`); senão baixa só o que mudou, reaproveitando
+   * essas leituras. Cancelar vale para tudo. `force` relê a lista inteira (Shift+clique ou "Baixar
+   * mesmo assim"); `checkFirst = false` quando uma verificação acabou de achar mudança.
+   */
+  function resync(p: ProfileSummary, force = false, checkFirst = !force): Promise<boolean> {
+    return enqueue(p.username, async () => {
+      const before = p.lastSyncedAt;
+      const updated = await api.syncProfile(p.id, force, checkFirst && !!before);
+      replace(updated);
+      const next = new Set(upToDate.value);
+      if (before && updated.lastSyncedAt === before) next.add(p.username);
+      else next.delete(p.username);
+      upToDate.value = next;
+    });
   }
 
-  /** Põe todos os perfis na fila de atualização (incremental: só lê o que mudou). */
+  /** Põe todos os perfis na fila: cada um é conferido e só baixa se mudou. */
   async function syncAll(): Promise<{ ok: number; failed: number }> {
     const results = await Promise.all(ordered.value.map((p) => resync(p)));
     const ok = results.filter(Boolean).length;
@@ -324,7 +364,7 @@ export const useProfilesStore = defineStore("profiles", () => {
 
   return {
     profiles, syncing, queue, failures, recentlyAdded, checking, checkingAll, error, mainId, main, ordered, others,
-    busy, setMain, init, load, add, resync, syncAll, dequeue, cancelSync, cancelAll, check, checkAll, remove,
+    busy, cancelling, resting, upToDate, setMain, init, load, add, resync, syncAll, dequeue, cancelSync, cancelAll, check, checkAll, remove,
     checkQueue, checkCurrent, checkStep, checkRun, checkPct, changedProfiles, stopChecks, dismissCheckRun, syncChanged,
   };
 });

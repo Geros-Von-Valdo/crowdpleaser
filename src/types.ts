@@ -14,6 +14,7 @@ export type AppError =
   | { code: "pageNotFound" }
   | { code: "noMainProfile" }
   | { code: "blocked"; site: Site; reason: BlockReason }
+  | { code: "coolingDown"; site: Site; seconds: number }
   | { code: "http"; site: Site; status: number }
   | { code: "unexpectedResponse"; site: Site }
   | { code: "network"; detail: string }

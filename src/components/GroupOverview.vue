@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { fmtPct, fmtStars, mean } from "../lib/format";
-import { displayName as nameOf } from "../lib/profile";
+import { displayName as nameOf, shortName } from "../lib/profile";
 import type { Comparison, ProfileSummary } from "../types";
 import Avatar from "./Avatar.vue";
 import DualBars from "./DualBars.vue";
@@ -68,7 +68,7 @@ const matrixMax = computed(() => Math.max(0.01, ...genres.value.flatMap((g) => g
       <div class="p-4">
         <Avatar :src="ordered[0].avatarUrl" :name="nameOf(ordered[0])" :size="36" class="mx-auto" />
         <div class="mt-2 text-2xl font-semibold tabular-nums text-accent">{{ onlyFirst }}</div>
-        <div class="text-xs text-muted">{{ $t("group.sum.only", { name: nameOf(ordered[0]) }) }}</div>
+        <div class="text-xs text-muted">{{ $t("group.sum.only", { name: shortName(nameOf(ordered[0])) }) }}</div>
       </div>
       <div class="flex flex-col justify-center p-4">
         <div class="text-2xl font-semibold tabular-nums">{{ pair.sharedWatched }}</div>
@@ -77,7 +77,7 @@ const matrixMax = computed(() => Math.max(0.01, ...genres.value.flatMap((g) => g
       <div class="p-4">
         <Avatar :src="ordered[1].avatarUrl" :name="nameOf(ordered[1])" :size="36" class="mx-auto" />
         <div class="mt-2 text-2xl font-semibold tabular-nums text-accent-2">{{ onlySecond }}</div>
-        <div class="text-xs text-muted">{{ $t("group.sum.only", { name: nameOf(ordered[1]) }) }}</div>
+        <div class="text-xs text-muted">{{ $t("group.sum.only", { name: shortName(nameOf(ordered[1])) }) }}</div>
       </div>
     </div>
 
@@ -99,7 +99,7 @@ const matrixMax = computed(() => Math.max(0.01, ...genres.value.flatMap((g) => g
     <Panel :title="$t('group.sum.genres')">
         <template #actions><InfoTip :text="$t('group.sum.genresDesc')" /></template>
         <p v-if="!genres.length" class="help">{{ $t("group.needDetails") }}</p>
-        <DualBars v-else-if="isPair && ordered.length === 2" :rows="dualRows" :a-label="nameOf(ordered[0])" :b-label="nameOf(ordered[1])" />
+        <DualBars v-else-if="isPair && ordered.length === 2" :rows="dualRows" :a-label="shortName(nameOf(ordered[0]))" :b-label="shortName(nameOf(ordered[1]))" />
         <!-- grupo: matriz gênero × pessoa, o tom indica a participação -->
         <div v-else class="overflow-x-auto">
           <table class="w-full min-w-[22rem] border-separate border-spacing-y-1 text-sm">

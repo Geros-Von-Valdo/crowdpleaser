@@ -1,4 +1,4 @@
-//! Leitura completa de um perfil (dados + assistidos + watchlist) e das listas de pessoas.
+//! Leitura de um perfil (dados + assistidos + watchlist, incremental quando dá) e das listas de pessoas.
 
 use super::http::Client;
 use crate::error::{AppError, AppResult};
@@ -45,17 +45,45 @@ pub async fn latest_activity(client: &Client, username: &str) -> Option<String> 
     client.get(&format!("/{username}/rss/")).await.ok().and_then(|xml| parse_rss_latest(&xml))
 }
 
-/// Lê o perfil inteiro. Com `known` (o último download), os assistidos são lidos do mais
-/// recente para o mais antigo e a leitura para assim que a conta fecha: filmes lidos + filmes
-/// antigos ainda não vistos = total do perfil. Se não fechar (filme removido, contador diferente),
-/// segue até o fim e vira uma leitura completa. A watchlist é sempre lida inteira (filmes saem
-/// dela o tempo todo, então a conta não serve).
+/// O que o último download deixou: base da leitura incremental e da conferência.
+pub struct Known<'a> {
+    pub watched: &'a [ListItem],
+    pub watchlist: &'a [ListItem],
+    /// contador de filmes do perfil no último download
+    pub films_count: Option<i64>,
+    /// itens de watchlist gravados no último download
+    pub watchlist_count: i64,
+    /// última atividade do diário no último download
+    pub activity: Option<&'a str>,
+}
+
+/// Resultado de [`scrape_profile`].
+pub enum Outcome {
+    /// `check_first` e nada mudou: só as 3 leituras pequenas foram feitas
+    UpToDate { info: ProfileInfo, watchlist_total: Option<usize>, activity: Option<String> },
+    Scraped(Scraped),
+}
+
+/// Atualiza um perfil com o mínimo de requisições, num fluxo só (conferência + download):
+///
+/// 1. página do perfil (contador de filmes), RSS do diário (última atividade) e a 1ª página da
+///    watchlist por data de inclusão (total + os itens mais novos) — as mesmas 3 leituras da
+///    verificação, feitas uma vez só;
+/// 2. com `check_first` e `known`, se contador, watchlist e atividade batem com o último download,
+///    devolve [`Outcome::UpToDate`] sem ler mais nada;
+/// 3. assistidos: contador e atividade iguais → reaproveita o último download (0 páginas); senão
+///    leitura incremental por data de inclusão (para quando a conta fecha, ver [`Merge`]);
+/// 4. watchlist: incremental a partir da 1ª página já lida, com a base do último download sem os
+///    filmes que agora constam como assistidos (o Letterboxd tira da watchlist quem foi visto).
+///
+/// Sem `known` (perfil novo, leitura completa periódica ou forçada) tudo é lido do começo ao fim.
 pub async fn scrape_profile<F>(
     client: &Client,
     username: &str,
-    known: Option<&[ListItem]>,
+    known: Option<&Known<'_>>,
+    check_first: bool,
     on_progress: &F,
-) -> AppResult<Scraped>
+) -> AppResult<Outcome>
 where
     F: Fn(Progress) + Sync,
 {
@@ -66,60 +94,144 @@ where
     })?;
     let info = parse_profile(&html)?;
     let expected = info.films_count.map(|n| n as usize);
-
-    let quick = match (known, expected) {
-        (Some(k), Some(total)) if !k.is_empty() => fetch_watched_since(client, username, k, total, on_progress).await?,
-        _ => None,
-    };
-    let incremental = quick.is_some();
-    let watched = match quick {
-        Some(w) => w,
-        None => fetch_films(client, &format!("/{username}/films/"), SyncStage::Watched, false, expected, on_progress).await?,
-    };
-    // Watchlist privada/inexistente não deve falhar a sincronização inteira.
-    let watchlist =
-        fetch_films(client, &format!("/{username}/watchlist/"), SyncStage::Watchlist, true, None, on_progress).await?;
-
     let activity = latest_activity(client, username).await;
+    let wl_first = watchlist_first_page(client, username).await?;
+    let wl_total = wl_first.as_ref().and_then(|(_, html, _)| parse_film_list(html).total);
 
-    Ok(Scraped { info, watched, watchlist, activity, incremental })
+    let (films_same, activity_same, watchlist_same) = match known {
+        Some(k) => (
+            info.films_count.is_some() && info.films_count.map(i64::from) == k.films_count,
+            // sem RSS de um dos lados não dá para comparar: não conta como mudança
+            match (activity.as_deref(), k.activity) {
+                (Some(a), Some(b)) => a == b,
+                _ => true,
+            },
+            wl_total.is_none_or(|t| t as i64 == k.watchlist_count),
+        ),
+        None => (false, false, false),
+    };
+    if check_first && known.is_some() && films_same && activity_same && watchlist_same {
+        return Ok(Outcome::UpToDate { info, watchlist_total: wl_total, activity });
+    }
+
+    // ---- assistidos ----
+    let mut incremental = false;
+    let watched = match known {
+        Some(k) if films_same && activity_same && !k.watched.is_empty() => {
+            incremental = true;
+            k.watched.to_vec()
+        }
+        Some(k) if !k.watched.is_empty() && expected.is_some() => {
+            match fetch_watched_since(client, username, k.watched, expected.unwrap_or(0), on_progress).await? {
+                Some((w, early)) => {
+                    incremental = early;
+                    w
+                }
+                None => fetch_films(client, &format!("/{username}/films/"), SyncStage::Watched, false, expected, on_progress).await?,
+            }
+        }
+        _ => fetch_films(client, &format!("/{username}/films/"), SyncStage::Watched, false, expected, on_progress).await?,
+    };
+
+    // ---- watchlist ----
+    let watchlist = match wl_first {
+        None => Vec::new(), // privada ou inexistente: não derruba a sincronização
+        Some((path, html, by_added)) => {
+            // só dá para parar cedo com a lista em ordem de inclusão
+            let base = known.filter(|_| by_added).map(|k| watchlist_base(k.watchlist, &watched));
+            let (list, early) =
+                read_merged(client, &path, Some(html), base.as_deref(), wl_total, SyncStage::Watchlist, on_progress).await?;
+            incremental |= early;
+            list
+        }
+    };
+
+    Ok(Outcome::Scraped(Scraped { info, watched, watchlist, activity, incremental }))
+}
+
+/// Base da watchlist incremental: a do último download sem os filmes que agora estão nos
+/// assistidos (ver um filme tira ele da watchlist; sem isso a conta nunca fecharia).
+fn watchlist_base(known: &[ListItem], watched: &[ListItem]) -> Vec<ListItem> {
+    let seen: HashSet<&str> = watched.iter().map(|w| w.slug.as_str()).collect();
+    known.iter().filter(|it| !seen.contains(it.slug.as_str())).cloned().collect()
+}
+
+/// 1ª página da watchlist: `(caminho, html, em ordem de inclusão?)`. Tenta `/watchlist/by/added/`
+/// e cai para `/watchlist/`; `None` se não existir (privada ou sem watchlist).
+async fn watchlist_first_page(client: &Client, username: &str) -> AppResult<Option<(String, String, bool)>> {
+    for (path, by_added) in [(format!("/{username}/watchlist/by/added/"), true), (format!("/{username}/watchlist/"), false)] {
+        match client.get(&path).await {
+            Ok(html) => return Ok(Some((path, html, by_added))),
+            Err(AppError::PageNotFound) => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(None)
 }
 
 /// Leitura incremental dos assistidos (ver [`scrape_profile`]). `None` = não deu (lista por data
-/// de inclusão indisponível): o chamador faz a leitura completa.
+/// de inclusão indisponível): o chamador faz a leitura completa. `bool` = parou antes do fim.
 async fn fetch_watched_since<F>(
     client: &Client,
     username: &str,
     known: &[ListItem],
     total: usize,
     on_progress: &F,
-) -> AppResult<Option<Vec<ListItem>>>
+) -> AppResult<Option<(Vec<ListItem>, bool)>>
 where
     F: Fn(Progress) + Sync,
 {
-    let mut path = format!("/{username}/films/by/added/");
-    let mut merge = Merge::new(known);
+    let path = format!("/{username}/films/by/added/");
+    let first = match client.get(&path).await {
+        Ok(h) => h,
+        Err(AppError::PageNotFound) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    read_merged(client, &path, Some(first), Some(known), Some(total), SyncStage::Watched, on_progress).await.map(Some)
+}
+
+/// Lê uma lista de filmes ordenada do mais novo para o mais antigo, juntando com `base` (o último
+/// download). Para assim que a conta fecha ([`Merge::closes`]); senão lê até o fim. Sem `base`
+/// (ou sem `total`) é uma leitura completa. `first_html`: a 1ª página, se já foi lida.
+/// Devolve `(lista, parou antes do fim)`.
+async fn read_merged<F>(
+    client: &Client,
+    first_path: &str,
+    first_html: Option<String>,
+    base: Option<&[ListItem]>,
+    total: Option<usize>,
+    stage: SyncStage,
+    on_progress: &F,
+) -> AppResult<(Vec<ListItem>, bool)>
+where
+    F: Fn(Progress) + Sync,
+{
+    let mut merge = Merge::new(base.unwrap_or(&[]));
+    let mut path = first_path.to_string();
+    let mut pending = first_html;
+    let mut expected = total;
     for page in 1..=MAX_PAGES {
-        let html = match client.get(&path).await {
-            Ok(h) => h,
-            Err(AppError::PageNotFound) if page == 1 => return Ok(None),
-            Err(e) => return Err(e),
+        let html = match pending.take() {
+            Some(h) => h,
+            None => client.get(&path).await?,
         };
         let list = parse_film_list(&html);
+        expected = expected.or(list.total);
         merge.add(list.items);
-        on_progress(Progress { stage: SyncStage::Watched, page, count: merge.len().min(total), expected: Some(total) });
+        let count = expected.map_or(merge.len(), |t| merge.len().min(t));
+        on_progress(Progress { stage, page, count, expected });
         match list.next_href {
             Some(next) if next != path => {
-                if merge.len() == total {
-                    return Ok(Some(merge.finish(true)));
+                if base.is_some() && total.is_some_and(|t| merge.closes(t)) {
+                    return Ok((merge.finish(true), true));
                 }
                 path = next;
             }
             // fim da lista: o que foi lido é a lista completa
-            _ => return Ok(Some(merge.finish(false))),
+            _ => return Ok((merge.finish(false), false)),
         }
     }
-    Ok(Some(merge.finish(false)))
+    Ok((merge.finish(false), false))
 }
 
 /// Junta o que foi lido agora (mais novo, vale mais) com o último download.
@@ -130,13 +242,15 @@ struct Merge<'a> {
     seen: HashSet<String>,
     /// filmes do último download ainda não vistos nesta leitura
     unseen_known: usize,
+    /// filmes do último download já reencontrados nesta leitura
+    seen_known: usize,
 }
 
 impl<'a> Merge<'a> {
     fn new(known: &'a [ListItem]) -> Self {
         let map: HashMap<&str, &ListItem> = known.iter().map(|k| (k.slug.as_str(), k)).collect();
         let unseen_known = map.len();
-        Self { known: map, known_order: known, read: Vec::new(), seen: HashSet::new(), unseen_known }
+        Self { known: map, known_order: known, read: Vec::new(), seen: HashSet::new(), unseen_known, seen_known: 0 }
     }
 
     fn add(&mut self, items: Vec<ListItem>) {
@@ -144,6 +258,7 @@ impl<'a> Merge<'a> {
             if self.seen.insert(it.slug.clone()) {
                 if self.known.contains_key(it.slug.as_str()) {
                     self.unseen_known -= 1;
+                    self.seen_known += 1;
                 }
                 self.read.push(it);
             }
@@ -153,6 +268,19 @@ impl<'a> Merge<'a> {
     /// Tamanho da lista se o resto for igual ao último download.
     fn len(&self) -> usize {
         self.read.len() + self.unseen_known
+    }
+
+    /// Já reencontrou algum filme do último download? Na ordem por inclusão (mais novo primeiro)
+    /// todos os novos vêm antes do primeiro conhecido, então a partir daí os novos já foram lidos.
+    fn hit_known(&self) -> bool {
+        self.seen_known > 0
+    }
+
+    /// A conta fecha: todos os novos lidos e (lidos + antigos não relidos) = `total`. Como
+    /// `len = antigos + novos` e `total = antigos + novos − removidos`, isso só acontece sem
+    /// remoções no meio; com remoção a leitura segue até o fim (lista exata, sem fantasmas).
+    fn closes(&self, total: usize) -> bool {
+        self.hit_known() && self.len() == total
     }
 
     /// `keep_rest`: completa com os filmes antigos que não precisaram ser relidos.
@@ -318,6 +446,47 @@ mod tests {
         m.add(vec![item("a", None), item("b", None)]);
         assert_eq!(m.len(), 4); // só fecha lendo tudo: a lista lida (sem "c") é a completa
         assert_eq!(m.finish(false).len(), 3);
+    }
+
+    #[test]
+    fn watchlist_closes_on_page_one_after_watching_and_adding() {
+        // watchlist tinha w1..w4; viu w2 (saiu da watchlist) e adicionou n1, n2: total = 5
+        let known: Vec<ListItem> = ["w1", "w2", "w3", "w4"].iter().map(|s| item(s, None)).collect();
+        let watched = vec![item("w2", Some(4.0)), item("old", None)];
+        let base = watchlist_base(&known, &watched);
+        assert_eq!(base.len(), 3);
+        let mut m = Merge::new(&base);
+        m.add(vec![item("n1", None), item("n2", None), item("w1", None)]); // página 1
+        assert!(m.closes(5));
+        let slugs: Vec<String> = m.finish(true).into_iter().map(|i| i.slug).collect();
+        assert_eq!(slugs, ["n1", "n2", "w1", "w3", "w4"]);
+    }
+
+    #[test]
+    fn watchlist_with_manual_removal_reads_to_the_end() {
+        // tirou w3 sem ver e adicionou n1: total = 4, mas base(4) + n1 = 5 → não fecha
+        let known: Vec<ListItem> = ["w1", "w2", "w3", "w4"].iter().map(|s| item(s, None)).collect();
+        let mut m = Merge::new(&known);
+        m.add(vec![item("n1", None), item("w1", None)]);
+        assert!(!m.closes(4));
+        m.add(vec![item("w2", None), item("w4", None)]);
+        let all = m.finish(false);
+        assert_eq!(all.len(), 4);
+        assert!(all.iter().all(|i| i.slug != "w3"));
+    }
+
+    #[test]
+    fn many_new_plus_a_removal_does_not_stop_before_a_known_film() {
+        // base a,b,c; tirou "c"; adicionou 4 novos: total = 2 + 4 = 6. Na página 1 vieram só
+        // 3 novos: len = 3 + 3 = 6 = total por acaso, mas nenhum conhecido apareceu ainda
+        let known: Vec<ListItem> = ["a", "b", "c"].iter().map(|s| item(s, None)).collect();
+        let mut m = Merge::new(&known);
+        m.add(vec![item("n1", None), item("n2", None), item("n3", None)]);
+        assert_eq!(m.len(), 6);
+        assert!(!m.closes(6)); // antes: parava aqui e perdia n4
+        m.add(vec![item("n4", None), item("a", None), item("b", None)]);
+        assert!(!m.closes(6)); // len 7: a remoção aparece, segue até o fim
+        assert_eq!(m.finish(false).len(), 6);
     }
 
     #[test]

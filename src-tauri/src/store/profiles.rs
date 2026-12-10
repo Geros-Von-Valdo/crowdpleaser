@@ -171,13 +171,22 @@ pub fn record_profile_error(conn: &Connection, id: i64, error_json: &str) -> rus
 /// Assistidos do último download (a base da leitura incremental), do mais novo para o mais antigo
 /// na ordem em que foram gravados.
 pub fn watched_items(conn: &Connection, username: &str) -> rusqlite::Result<Vec<ListItem>> {
+    list_items(conn, username, "watched")
+}
+
+/// Watchlist do último download (base da leitura incremental da watchlist), na ordem gravada.
+pub fn watchlist_items(conn: &Connection, username: &str) -> rusqlite::Result<Vec<ListItem>> {
+    list_items(conn, username, "watchlist")
+}
+
+fn list_items(conn: &Connection, username: &str, status: &str) -> rusqlite::Result<Vec<ListItem>> {
     let mut st = conn.prepare(
         "SELECT f.slug, f.title, f.year, pf.rating, pf.liked
          FROM profile_film pf JOIN profile p ON p.id = pf.profile_id JOIN film f ON f.id = pf.film_id
-         WHERE p.username = ?1 AND pf.status = 'watched'
+         WHERE p.username = ?1 AND pf.status = ?2
          ORDER BY pf.rowid",
     )?;
-    let rows = st.query_map([username], |r| {
+    let rows = st.query_map(params![username, status], |r| {
         Ok(ListItem { slug: r.get(0)?, title: r.get(1)?, year: r.get(2)?, rating: r.get(3)?, liked: r.get::<_, i64>(4)? != 0 })
     })?;
     rows.collect()

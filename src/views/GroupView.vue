@@ -161,9 +161,10 @@ const parts = computed(() => (cmp.value ? meanParts(cmp.value.pairs.map((p) => p
         <span
           v-for="p in selection.activeProfiles"
           :key="p.id"
-          class="flex items-center gap-2 rounded-full border border-border bg-surface py-1 pl-1 pr-3 text-sm"
+          class="flex min-w-0 max-w-56 items-center gap-2 rounded-full border border-border bg-surface py-1 pl-1 pr-3 text-sm"
+          :title="displayName(p)"
         >
-          <Avatar :src="p.avatarUrl" :name="displayName(p)" :size="22" />{{ displayName(p) }}
+          <Avatar :src="p.avatarUrl" :name="displayName(p)" :size="22" /><span class="truncate">{{ displayName(p) }}</span>
         </span>
         <InfoTip :text="$t('group.membersHint')" />
       </div>

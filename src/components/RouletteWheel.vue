@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, useId } from "vue";
 import { SPIN_EASE, type Participant } from "../lib/roulette";
 
 /**
@@ -14,23 +14,33 @@ const point = (deg: number, r = R) => {
   const a = (deg * Math.PI) / 180;
   return `${(r * Math.sin(a)).toFixed(3)} ${(-r * Math.cos(a)).toFixed(3)}`;
 };
-const label = (name: string, max: number) => (name.length > max ? name.slice(0, max - 1) + "…" : name);
+const AVATAR_AT = 66; // raio do centro do avatar (sem nome na fatia: a foto ocupa o espaço)
 
 const slices = computed(() => {
   const n = props.people.length;
   const size = 360 / Math.max(1, n);
-  const max = n > 12 ? 9 : n > 8 ? 11 : 14;
   return props.people.map((p, i) => {
     const s = i * size;
     const c = s + size / 2;
     const path = n === 1 ? null : `M0 0 L${point(s)} A${R} ${R} 0 ${size > 180 ? 1 : 0} 1 ${point(s + size)} Z`;
-    // texto no raio; na metade esquerda gira 180° para não ficar de cabeça para baixo
-    const flip = c > 180 ? " rotate(180)" : "";
-    const textTransform = n === 1 ? "" : `rotate(${c - 90}) translate(${R * 0.6} 0)${flip}`;
-    return { key: p.key, path, color: `var(--chart-${(i % 6) + 1})`, text: label(p.name, max), textTransform, extra: p.profileId === null };
+    const avatarTransform = n === 1 ? "translate(0 -50)" : `rotate(${c}) translate(0 ${-AVATAR_AT})`;
+    return {
+      key: p.key,
+      path,
+      color: `var(--chart-${(i % 6) + 1})`,
+      initial: [...p.name.trim()][0]?.toUpperCase() ?? "?",
+      avatarUrl: p.avatarUrl,
+      avatarTransform,
+      extra: p.profileId === null,
+    };
   });
 });
-const fontSize = computed(() => (props.people.length > 12 ? 7.5 : props.people.length > 8 ? 9 : 11));
+// foto no meio da fatia: a maior que cabe na largura da fatia naquele raio (máx. 22)
+const avatarR = computed(() => {
+  const n = props.people.length;
+  return n === 1 ? 30 : Math.max(5, Math.min(22, AVATAR_AT * Math.sin((180 / Math.max(1, n)) * (Math.PI / 180)) * 0.8));
+});
+const clipId = `wheel-avatar-${useId()}`;
 </script>
 
 <template>
@@ -44,24 +54,31 @@ const fontSize = computed(() => (props.people.length > 12 ? 7.5 : props.people.l
       :style="{ transform: `rotate(${angle}deg)`, transition: `transform ${duration}ms ${EASE}` }"
     >
       <svg viewBox="-102 -102 204 204" class="h-full w-full" role="img" :aria-label="people.map((p) => p.name).join(', ')">
+        <defs>
+          <clipPath :id="clipId"><circle :r="avatarR" /></clipPath>
+        </defs>
         <template v-for="s in slices" :key="s.key">
           <path v-if="s.path" :d="s.path" :fill="s.color" stroke="var(--surface)" stroke-width="1" :opacity="!spinning && winner && winner !== s.key ? 0.45 : 1" />
           <circle v-else r="100" :fill="s.color" />
-          <text
-            :transform="s.textTransform"
-            text-anchor="middle"
-            dominant-baseline="central"
-            :font-size="fontSize"
-            font-weight="700"
-            style="font-family: var(--font-display); letter-spacing: 0.01em"
-            :font-style="s.extra ? 'italic' : 'normal'"
-            fill="#fff"
-            stroke="rgba(0,0,0,0.45)"
-            stroke-width="2.5"
-            paint-order="stroke"
-          >
-            {{ s.text }}
-          </text>
+          <!-- foto da pessoa na borda da fatia (inicial para quem não tem Letterboxd ou foto) -->
+          <g :transform="s.avatarTransform" :opacity="!spinning && winner && winner !== s.key ? 0.5 : 1">
+            <circle :r="avatarR + 1.6" fill="var(--surface)" />
+            <!-- inicial sempre atrás: se a foto falhar ou expirar, não fica um círculo vazio -->
+            <circle :r="avatarR" fill="rgba(0,0,0,0.28)" />
+            <text text-anchor="middle" dominant-baseline="central" :font-size="avatarR * 1.05" font-weight="700" fill="#fff" style="font-family: var(--font-display)">
+              {{ s.initial }}
+            </text>
+            <image
+              v-if="s.avatarUrl"
+              :href="s.avatarUrl"
+              :x="-avatarR"
+              :y="-avatarR"
+              :width="avatarR * 2"
+              :height="avatarR * 2"
+              preserveAspectRatio="xMidYMid slice"
+              :clip-path="`url(#${clipId})`"
+            />
+          </g>
         </template>
         <circle r="16" fill="var(--surface)" stroke="var(--border)" stroke-width="2" />
       </svg>

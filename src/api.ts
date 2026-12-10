@@ -36,7 +36,8 @@ export const api = {
   listProfiles: () => invoke<ProfileSummary[]>("list_profiles"),
   addProfile: (input: string) => invoke<ProfileSummary>("add_profile", { input }),
   /** `full`: relê a lista inteira em vez de só as novidades */
-  syncProfile: (id: number, full = false) => invoke<ProfileSummary>("sync_profile", { id, full }),
+  /** `checkFirst`: confere antes e, se nada mudou, não baixa (o perfil volta com o mesmo `lastSyncedAt`). */
+  syncProfile: (id: number, full = false, checkFirst = false) => invoke<ProfileSummary>("sync_profile", { id, full, checkFirst }),
   /** cancela o download em andamento (`username` = só se for ele) */
   cancelSync: (username: string | null = null) => invoke<boolean>("cancel_sync", { username }),
   removeProfile: (id: number) => invoke<void>("remove_profile", { id }),

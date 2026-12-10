@@ -129,6 +129,7 @@ mod tests {
         // mesma ordem e mesmos dados do download, sem a watchlist
         assert_eq!(watched_items(&conn, "test_user").unwrap(), watched);
         assert!(watched_items(&conn, "outro").unwrap().is_empty());
+        assert_eq!(watchlist_items(&conn, "test_user").unwrap(), parse_film_list(WATCHLIST).items);
 
         assert!(needs_full_sync(&conn, "test_user").unwrap()); // nunca leu tudo
         touch_setting(&conn, &keys::full_sync("test_user")).unwrap();

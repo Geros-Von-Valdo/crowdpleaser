@@ -31,7 +31,7 @@ export const COUNTS = [1, 5, 10] as const;
 
 /** Mesmas fontes do app (embutidas; `renderShare` espera elas carregarem antes de desenhar). */
 const FONT = '"Plus Jakarta Sans",system-ui,-apple-system,"Segoe UI",sans-serif';
-const DISPLAY = '"Oswald","Bahnschrift","Arial Narrow",sans-serif';
+const DISPLAY = '"Archivo","Bahnschrift",sans-serif';
 /** Cores sólidas da identidade (sem degradê), as mesmas do ícone em src-tauri/app-icon.svg. */
 const C = { bg: "#0e1116", surface2: "#1d232c", text: "#e6e9ee", muted: "#98a2b1", lime: "#c6dc2e", iconBg: "#141920", amber: "#f0b04a", teal: "#4db6ac" };
 const CLAPPER =
@@ -400,7 +400,7 @@ export async function renderShare(input: ShareInput, format: ShareFormat, canvas
   const [w, h] = SIZES[format];
   // o Canvas só usa a fonte embutida se ela já estiver carregada
   await Promise.all(
-    ['700 40px "Oswald"', '400 20px "Plus Jakarta Sans"', '600 20px "Plus Jakarta Sans"', '700 20px "Plus Jakarta Sans"'].map((f) =>
+    ['700 40px "Archivo"', '400 20px "Plus Jakarta Sans"', '600 20px "Plus Jakarta Sans"', '700 20px "Plus Jakarta Sans"'].map((f) =>
       document.fonts.load(f).catch(() => []),
     ),
   );

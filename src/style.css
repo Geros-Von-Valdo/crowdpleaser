@@ -1,12 +1,13 @@
 @import "tailwindcss";
 
-/* Fontes embutidas (sem internet; OFL): Oswald nos títulos e destaques,
+/* Fontes embutidas (sem internet; OFL): Archivo semi-expandida nos títulos e destaques,
    Plus Jakarta Sans no resto da interface. Ambas variáveis (um arquivo cobre todos os pesos). */
 @font-face {
-  font-family: "Oswald";
-  font-weight: 200 700;
+  font-family: "Archivo";
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
   font-display: swap;
-  src: url("./assets/fonts/oswald-latin-wght-normal.woff2") format("woff2");
+  src: url("./assets/fonts/archivo-latin-wdth-normal.woff2") format("woff2");
 }
 @font-face {
   font-family: "Plus Jakarta Sans";
@@ -95,7 +96,7 @@
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
   --color-chart-6: var(--chart-6);
-  --font-display: "Oswald", "Bahnschrift", "Arial Narrow", sans-serif;
+  --font-display: "Archivo", "Bahnschrift", system-ui, sans-serif;
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
@@ -161,6 +162,7 @@ body {
 }
 .font-display {
   font-family: var(--font-display);
+  font-stretch: 115%;
   font-feature-settings: "lnum";
 }
 
@@ -182,15 +184,6 @@ body {
   opacity: 0;
   transform: translateY(3px);
   transition: opacity 120ms ease, transform 120ms ease;
-}
-/* listra de claquete no topo do balão */
-.app-tooltip::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 3px;
-  border-radius: 6px 6px 0 0;
-  background: repeating-linear-gradient(-55deg, var(--accent) 0 5px, transparent 5px 10px);
 }
 .app-tooltip::after {
   content: "";

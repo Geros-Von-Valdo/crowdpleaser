@@ -41,6 +41,8 @@ pub enum AppError {
 
     // ---- rede ----
     Blocked { site: Site, reason: BlockReason },
+    /// o site bloqueou há pouco: o app fica `seconds` sem fazer requisições (nada foi enviado)
+    CoolingDown { site: Site, seconds: u64 },
     Http { site: Site, status: u16 },
     UnexpectedResponse { site: Site },
     Network { detail: String },

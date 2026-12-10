@@ -392,7 +392,7 @@ async fn lookup_imdb_ids(app: &AppHandle, slugs: &[(i64, String)]) -> Vec<imdb::
                     known.push(imdb::Want { film_id: *film_id, title: String::new(), year: None, imdb_id: Some(tt) });
                 }
             }
-            Err(AppError::Blocked { .. }) => break,
+            Err(AppError::Blocked { .. } | AppError::CoolingDown { .. }) => break,
             Err(_) => {}
         }
     }
