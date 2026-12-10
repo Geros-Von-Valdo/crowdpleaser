@@ -1,0 +1,57 @@
+<script setup lang="ts">
+import { useI18n } from "vue-i18n";
+import type { GroupAward } from "../types";
+import AvatarStack from "./AvatarStack.vue";
+import Icon from "./Icon.vue";
+import Panel from "./Panel.vue";
+
+/** Selos do grupo: quem é o crítico ácido, o coração mole, as almas gêmeas… */
+const props = defineProps<{ awards: GroupAward[]; avatarOf: (id: number) => string | null }>();
+const { t, locale } = useI18n();
+
+const ICON: Record<GroupAward["kind"], string> = {
+  contrarian: "swap",
+  harshCritic: "alert",
+  generous: "heart",
+  underground: "eyeOff",
+  marathoner: "clock",
+  soulmates: "sparkles",
+  oilAndWater: "trendDown",
+};
+
+/** valor formatado conforme o selo: 2,8★ · 134 min · 89% · 12 mil votos */
+function value(a: GroupAward): string {
+  const nf = (d: number) => new Intl.NumberFormat(locale.value, { maximumFractionDigits: d, minimumFractionDigits: d });
+  switch (a.kind) {
+    case "contrarian":
+      return t("awards.values.diff", { v: nf(1).format(a.value) });
+    case "harshCritic":
+    case "generous":
+      return t("awards.values.stars", { v: nf(1).format(a.value) });
+    case "underground":
+      return t("awards.values.votes", { v: new Intl.NumberFormat(locale.value, { notation: "compact", maximumFractionDigits: 1 }).format(a.value) });
+    case "marathoner":
+      return t("awards.values.minutes", { v: Math.round(a.value) });
+    default:
+      return Math.round(a.value) + "%";
+  }
+}
+const people = (a: GroupAward) => a.profileIds.map((id, i) => ({ name: a.names[i] ?? "", avatarUrl: props.avatarOf(id) }));
+</script>
+
+<template>
+  <Panel :title="$t('awards.title')">
+    <ul class="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(14rem,1fr))]">
+      <li v-for="a in awards" :key="a.kind" class="flex items-center gap-3 rounded-lg border border-border bg-surface-2/40 p-3" :title="$t(`awards.${a.kind}.hint`)">
+        <AvatarStack :people="people(a)" :size="34" />
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-1.5 text-sm font-semibold">
+            <Icon :name="ICON[a.kind]" :size="14" class="shrink-0 text-accent" />
+            <span class="font-display truncate">{{ $t(`awards.${a.kind}.title`) }}</span>
+          </div>
+          <div class="truncate text-xs text-muted">{{ a.names.join(" & ") }} · <span class="tabular-nums">{{ value(a) }}</span></div>
+        </div>
+      </li>
+    </ul>
+  </Panel>
+</template>

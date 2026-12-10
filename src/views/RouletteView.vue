@@ -25,6 +25,7 @@ import PageHeader from "../components/PageHeader.vue";
 import Pager from "../components/Pager.vue";
 import Panel from "../components/Panel.vue";
 import RouletteWheel from "../components/RouletteWheel.vue";
+import BracketModal from "../components/BracketModal.vue";
 
 /**
  * Roleta em 3 passos: 1) gira a roda com quem está marcado na barra lateral + pessoas sem
@@ -146,6 +147,7 @@ watch([() => r.step, ids, focusId, focusShare, configReady], loadSuggestions, { 
 
 const pool = computed(() => (r.unseenOnly ? rec.value?.unseen : rec.value?.candidates) ?? []);
 const { genre, options: genreOptions, list } = useGenreBoard(pool);
+const bracketOpen = ref(false);
 const { page, pageSize, pages, paged, offset } = usePaging(list);
 watch([genre, () => r.unseenOnly, focusId], () => (page.value = 1));
 useLazyPosters(paged, () => [rec.value?.candidates, rec.value?.unseen, drawn.value ? [drawn.value] : []], (e) => (posterError.value = e));
@@ -272,7 +274,7 @@ const steps = computed(() => [
               <div class="flex items-center gap-4">
                 <Avatar :src="winner.avatarUrl" :name="winner.name" :size="56" class="ring-2 ring-accent ring-offset-2 ring-offset-surface" />
                 <div class="min-w-0">
-                  <div class="font-display truncate text-4xl font-extrabold leading-tight tracking-wide">{{ $t("roulette.chooses", { name: winner.name }) }}</div>
+                  <div class="font-display truncate text-4xl font-extrabold leading-tight tracking-tight">{{ $t("roulette.chooses", { name: winner.name }) }}</div>
                   <div v-if="winner.profileId === null" class="text-xs text-muted">{{ $t("roulette.noLetterboxd") }}</div>
                 </div>
               </div>
@@ -362,6 +364,7 @@ const steps = computed(() => [
             </div>
             <div class="flex flex-wrap gap-2">
               <button class="btn btn-secondary btn-sm" :disabled="!list.length" @click="drawOne()"><Icon name="roulette" :size="15" />{{ $t("roulette.drawOne") }}</button>
+              <button class="btn btn-secondary btn-sm" aria-haspopup="dialog" :disabled="list.length < 4" :title="$t('bracket.openHint')" @click="bracketOpen = true"><Icon name="trophy" :size="15" />{{ $t("bracket.open") }}</button>
               <button class="btn btn-secondary btn-sm" @click="go(3)"><Icon name="search" :size="15" />{{ $t("roulette.somethingElse") }}</button>
             </div>
           </div>
@@ -441,5 +444,6 @@ const steps = computed(() => [
         </Transition>
       </div>
     </template>
+    <BracketModal :open="bracketOpen" :films="list" :people="members" @close="bracketOpen = false" />
   </section>
 </template>

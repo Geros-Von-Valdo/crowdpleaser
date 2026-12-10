@@ -31,6 +31,7 @@ import { cliques, combinations, MAX_CLIQUES } from "../lib/cliques";
 import Pager from "../components/Pager.vue";
 import Panel from "../components/Panel.vue";
 import RecommendSettingsModal from "../components/RecommendSettingsModal.vue";
+import BracketModal from "../components/BracketModal.vue";
 import ShareModal from "../components/ShareModal.vue";
 import Tabs from "../components/Tabs.vue";
 
@@ -107,6 +108,7 @@ const nameOf = (id: number) => cmp.value?.profiles.find((p) => p.id === id)?.nam
 
 const pool = computed(() => (onlyUnseen.value ? rec.value?.unseen : rec.value?.candidates) ?? []);
 const { genre, options: genreOptions, list } = useGenreBoard(pool);
+const bracketOpen = ref(false);
 const pairsByMatch = computed(() => [...(cmp.value?.pairs ?? [])].sort((x, y) => y.matchPct - x.matchPct));
 const bestPair = computed(() => pairsByMatch.value[0] ?? null);
 const lowestPair = computed(() => (pairsByMatch.value.length > 1 ? pairsByMatch.value[pairsByMatch.value.length - 1] : null));
@@ -228,6 +230,9 @@ const parts = computed(() => (cmp.value ? meanParts(cmp.value.pairs.map((p) => p
                 {{ opt.label }}
               </button>
             </div>
+            <button class="btn btn-secondary btn-sm" aria-haspopup="dialog" :disabled="list.length < 4" :title="$t('bracket.openHint')" @click="bracketOpen = true">
+              <Icon name="trophy" :size="15" />{{ $t("bracket.open") }}
+            </button>
             <button class="btn btn-secondary btn-sm" aria-haspopup="dialog" @click="showConfig = true">
               <Icon name="sliders" :size="15" />{{ $t("group.settings") }}
             </button>
@@ -265,6 +270,7 @@ const parts = computed(() => (cmp.value ? meanParts(cmp.value.pairs.map((p) => p
       </template>
     </template>
 
+    <BracketModal :open="bracketOpen" :films="list" :people="members" @close="bracketOpen = false" />
     <RecommendSettingsModal v-model="config" :open="showConfig" :members="n" @close="showConfig = false" />
     <ShareModal :open="shareOpen" :people="members" :match="cmp?.groupMatch ?? null" :films="list" @close="shareOpen = false" />
   </section>

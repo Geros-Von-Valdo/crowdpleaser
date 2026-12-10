@@ -20,6 +20,8 @@ pub struct FilmInfo {
     pub poster_url: Option<String>,
     pub avg_rating: Option<f64>,
     pub runtime: Option<i32>,
+    /// nº de votos no IMDb (popularidade)
+    pub rating_count: Option<i64>,
     pub genres: Vec<String>,
     pub directors: Vec<String>,
     /// elenco principal, na ordem dos créditos
@@ -150,7 +152,7 @@ pub fn load(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Dataset> {
         let mut st = conn.prepare(&format!(
             "SELECT id, slug, title, year, poster_url, avg_rating, runtime,
                     (details_fetched_at IS NOT NULL AND details_error IS NULL), imdb_id,
-                    cast_fetched_at IS NOT NULL
+                    cast_fetched_at IS NOT NULL, rating_count
              FROM film WHERE id IN ({in_group})"
         ))?;
         let rows = st.query_map([], |r| {
@@ -168,6 +170,7 @@ pub fn load(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Dataset> {
                 has_details: r.get::<_, i64>(7)? != 0,
                 imdb_id: r.get(8)?,
                 has_cast: r.get::<_, i64>(9)? != 0,
+                rating_count: r.get(10)?,
             })
         })?;
         for f in rows {

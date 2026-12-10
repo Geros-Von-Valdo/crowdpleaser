@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { i18n } from "../i18n";
 
 const props = defineProps<{ film: { slug: string; imdbId: string | null; title: string; year: number | null } }>();
 
@@ -11,6 +12,16 @@ const imdb = computed(() =>
     ? `https://www.imdb.com/title/${props.film.imdbId}/`
     : `https://www.imdb.com/find/?s=tt&q=${encodeURIComponent(`${props.film.title} ${props.film.year ?? ""}`.trim())}`,
 );
+// "Onde assistir": busca do JustWatch no país do idioma do app
+const JUSTWATCH: Record<string, string> = {
+  "pt-BR": "https://www.justwatch.com/br/busca?q=",
+  fr: "https://www.justwatch.com/fr/recherche?q=",
+  en: "https://www.justwatch.com/us/search?q=",
+};
+const justwatch = computed(() => {
+  const base = JUSTWATCH[String(i18n.global.locale.value)] ?? JUSTWATCH.en;
+  return base + encodeURIComponent(`${props.film.title} ${props.film.year ?? ""}`.trim());
+});
 </script>
 
 <template>
@@ -28,6 +39,13 @@ const imdb = computed(() =>
       @click.stop="openUrl(imdb)"
     >
       IMDb
+    </button>
+    <button
+      class="rounded border border-border px-1.5 py-px text-[10px] font-semibold text-muted transition hover:border-accent hover:text-accent"
+      :title="$t('film.openJustWatch')"
+      @click.stop="openUrl(justwatch)"
+    >
+      {{ $t("film.whereToWatch") }}
     </button>
   </span>
 </template>

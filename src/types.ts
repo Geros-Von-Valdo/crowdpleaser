@@ -256,6 +256,8 @@ export interface Comparison {
   disagreements: { film: FilmBrief; ratings: { name: string; rating: number }[]; spread: number }[];
   /** todos que deram nota concordam (até meia estrela de diferença) */
   agreements: { film: FilmBrief; ratings: { name: string; rating: number }[]; spread: number }[];
+  /** selos divertidos do grupo (texto pelo `kind`, no i18n `awards.*`) */
+  awards: GroupAward[];
 }
 
 export type GenreMode = "mean" | "min" | "majority";
@@ -331,4 +333,13 @@ export interface FilmLookup extends FilmBrief {
   hasDetails: boolean;
   /** uma linha por pessoa consultada, na ordem pedida */
   people: PersonFilm[];
+}
+
+export type AwardKind = "contrarian" | "harshCritic" | "generous" | "underground" | "marathoner" | "soulmates" | "oilAndWater";
+export interface GroupAward {
+  kind: AwardKind;
+  profileIds: number[];
+  names: string[];
+  /** média (★), votos no IMDb, minutos ou % conforme o `kind` */
+  value: number;
 }

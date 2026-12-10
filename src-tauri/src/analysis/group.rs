@@ -22,6 +22,138 @@ pub struct Comparison {
     pub agreements: Vec<Disagreement>,
     /// média do match entre todos os pares (None com menos de 2 pessoas)
     pub group_match: Option<f64>,
+    /// selos divertidos do grupo (o texto vem do front, pelo `kind`)
+    pub awards: Vec<GroupAward>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AwardKind {
+    /// maior diferença média entre a própria nota e a do IMDb
+    Contrarian,
+    /// menor nota média
+    HarshCritic,
+    /// maior nota média
+    Generous,
+    /// menor mediana de votos no IMDb dos filmes assistidos
+    Underground,
+    /// maior duração média
+    Marathoner,
+    /// dupla com maior match
+    Soulmates,
+    /// dupla com menor match (3+ pessoas)
+    OilAndWater,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupAward {
+    pub kind: AwardKind,
+    pub profile_ids: Vec<i64>,
+    pub names: Vec<String>,
+    /// média (★), votos, minutos ou % conforme o `kind`
+    pub value: f64,
+}
+
+/// Mínimo de filmes com o dado para alguém concorrer a um selo.
+const AWARD_MIN_FILMS: usize = 5;
+/// Diferença mínima entre a maior e a menor nota média para dar Crítico Ácido / Coração Mole.
+const AWARD_MIN_MEAN_GAP: f64 = 0.3;
+
+fn mean(v: &[f64]) -> f64 {
+    v.iter().sum::<f64>() / v.len() as f64
+}
+
+fn median(mut v: Vec<f64>) -> f64 {
+    v.sort_by(f64::total_cmp);
+    let m = v.len() / 2;
+    if v.len() % 2 == 0 { (v[m - 1] + v[m]) / 2.0 } else { v[m] }
+}
+
+/// Selos do grupo. Cada selo individual exige 2+ pessoas com dados suficientes (senão não há com
+/// quem comparar); empates ficam com quem vem primeiro no grupo.
+fn awards(ds: &Dataset, watched: &[HashMap<i64, Option<f64>>], pairs: &[PairStat]) -> Vec<GroupAward> {
+    let n = ds.profiles.len();
+    let mut out = Vec::new();
+    if n < 2 {
+        return out;
+    }
+    let award = |kind: AwardKind, i: usize, value: f64| GroupAward {
+        kind,
+        profile_ids: vec![ds.profiles[i].id],
+        names: vec![ds.profiles[i].name.clone()],
+        value,
+    };
+    // (membro, valor) de quem tem dados; `pick` escolhe o maior (ou menor) se houver 2+
+    let pick = |vals: &[(usize, f64)], highest: bool| -> Option<(usize, f64)> {
+        if vals.len() < 2 {
+            return None;
+        }
+        vals.iter()
+            .copied()
+            .reduce(|best, x| if (highest && x.1 > best.1) || (!highest && x.1 < best.1) { x } else { best })
+    };
+
+    let mut mean_rating = vec![];
+    let mut contrarian = vec![];
+    let mut underground = vec![];
+    let mut marathon = vec![];
+    for (i, w) in watched.iter().enumerate() {
+        let ratings: Vec<f64> = w.values().flatten().copied().collect();
+        if ratings.len() >= AWARD_MIN_FILMS {
+            mean_rating.push((i, mean(&ratings)));
+        }
+        let gaps: Vec<f64> = w
+            .iter()
+            .filter_map(|(f, r)| Some((r.as_ref()? - ds.films.get(f)?.avg_rating?).abs()))
+            .collect();
+        if gaps.len() >= AWARD_MIN_FILMS {
+            contrarian.push((i, mean(&gaps)));
+        }
+        let votes: Vec<f64> = w.keys().filter_map(|f| ds.films.get(f)?.rating_count).map(|c| c as f64).collect();
+        if votes.len() >= AWARD_MIN_FILMS {
+            underground.push((i, median(votes)));
+        }
+        let runtimes: Vec<f64> = w.keys().filter_map(|f| ds.films.get(f)?.runtime).map(f64::from).collect();
+        if runtimes.len() >= AWARD_MIN_FILMS {
+            marathon.push((i, mean(&runtimes)));
+        }
+    }
+
+    if let Some((i, v)) = pick(&contrarian, true) {
+        out.push(award(AwardKind::Contrarian, i, v));
+    }
+    if let (Some(lo), Some(hi)) = (pick(&mean_rating, false), pick(&mean_rating, true)) {
+        if hi.1 - lo.1 >= AWARD_MIN_MEAN_GAP {
+            out.push(award(AwardKind::HarshCritic, lo.0, lo.1));
+            out.push(award(AwardKind::Generous, hi.0, hi.1));
+        }
+    }
+    if let Some((i, v)) = pick(&underground, false) {
+        out.push(award(AwardKind::Underground, i, v));
+    }
+    if let Some((i, v)) = pick(&marathon, true) {
+        out.push(award(AwardKind::Marathoner, i, v));
+    }
+
+    let pair_award = |kind: AwardKind, p: &PairStat| {
+        let idx = |id: i64| ds.member_index(id).unwrap_or(0);
+        GroupAward {
+            kind,
+            profile_ids: vec![p.a, p.b],
+            names: vec![ds.profiles[idx(p.a)].name.clone(), ds.profiles[idx(p.b)].name.clone()],
+            value: p.match_pct,
+        }
+    };
+    let best = pairs.iter().reduce(|b, p| if p.match_pct > b.match_pct { p } else { b });
+    let worst = pairs.iter().reduce(|b, p| if p.match_pct < b.match_pct { p } else { b });
+    if let Some(b) = best {
+        out.push(pair_award(AwardKind::Soulmates, b));
+        if let Some(w) = worst.filter(|w| n >= 3 && !std::ptr::eq(*w, b)) {
+            out.push(pair_award(AwardKind::OilAndWater, w));
+        }
+    }
+    out
 }
 
 #[derive(Debug, Serialize)]
@@ -298,6 +430,7 @@ pub fn compare_dataset(ds: &Dataset) -> Comparison {
     });
     agreements.truncate(DISAGREEMENTS_LIMIT);
 
+    let awards = awards(ds, &watched, &pairs);
     let group_match = (!pairs.is_empty()).then(|| (pairs.iter().map(|p| p.match_pct).sum::<f64>() / pairs.len() as f64).round());
 
     Comparison {
@@ -310,6 +443,7 @@ pub fn compare_dataset(ds: &Dataset) -> Comparison {
         group_genres,
         disagreements,
         agreements,
+        awards,
     }
 }
 
@@ -410,5 +544,35 @@ mod tests {
         let c = compare(&conn, &[ana]).unwrap();
         assert!(c.pairs.is_empty() && c.watched_overlap.is_empty());
         assert_eq!(c.watched_by_all, 0);
+    }
+
+    #[test]
+    fn awards_need_enough_data_and_pick_extremes() {
+        let conn = db::open_in_memory().unwrap();
+        let (ana, bia, caio) = (profile(&conn, "ana"), profile(&conn, "bia"), profile(&conn, "caio"));
+        for k in 0..6 {
+            let f = film(&conn, &format!("f{k}"), 2000 + k, &["Drama"], &[], 3.5);
+            conn.execute("UPDATE film SET runtime = ?1, rating_count = ?2 WHERE id = ?3", rusqlite::params![90 + k * 10, 1000 * (k + 1), f])
+                .unwrap();
+            watched(&conn, ana, f, Some(1.5)); // ácida e do contra
+            watched(&conn, bia, f, Some(4.0));
+            if k < 3 {
+                watched(&conn, caio, f, Some(5.0)); // poucos filmes: não concorre aos selos individuais
+            }
+        }
+        let c = compare(&conn, &[ana, bia, caio]).unwrap();
+        let get = |k: AwardKind| c.awards.iter().find(|a| a.kind == k).cloned();
+        assert_eq!(get(AwardKind::HarshCritic).unwrap().profile_ids, vec![ana]);
+        assert_eq!(get(AwardKind::Generous).unwrap().profile_ids, vec![bia]);
+        assert_eq!(get(AwardKind::Contrarian).unwrap().profile_ids, vec![ana]);
+        assert!((get(AwardKind::Contrarian).unwrap().value - 2.0).abs() < 1e-9);
+        assert!(get(AwardKind::Marathoner).is_some());
+        assert_eq!(get(AwardKind::Soulmates).unwrap().profile_ids.len(), 2);
+        assert!(get(AwardKind::OilAndWater).is_some());
+
+        // só 2 pessoas: sem "Água e Óleo"; 1 pessoa: nenhum selo
+        let two = compare(&conn, &[ana, bia]).unwrap();
+        assert!(two.awards.iter().all(|a| a.kind != AwardKind::OilAndWater));
+        assert!(compare(&conn, &[ana]).unwrap().awards.is_empty());
     }
 }

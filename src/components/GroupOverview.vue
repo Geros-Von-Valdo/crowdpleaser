@@ -6,6 +6,7 @@ import type { Comparison, ProfileSummary } from "../types";
 import Avatar from "./Avatar.vue";
 import DualBars from "./DualBars.vue";
 import FilmLinks from "./FilmLinks.vue";
+import GroupAwards from "./GroupAwards.vue";
 import InfoTip from "./InfoTip.vue";
 import Panel from "./Panel.vue";
 import StatCard from "./StatCard.vue";
@@ -42,6 +43,7 @@ const onlyFirst = computed(() => (ordered.value[0] && pair.value ? ordered.value
 const onlySecond = computed(() => (ordered.value[1] && pair.value ? ordered.value[1].watchedCount - pair.value.sharedWatched : 0));
 
 const genres = computed(() => props.cmp.groupGenres.slice(0, 8));
+const avatarOf = (id: number) => props.people.find((p) => p.id === id)?.avatarUrl ?? null;
 const avatarByName = (name: string) => props.people.find((p) => nameOf(p) === name)?.avatarUrl ?? null;
 const dualRows = computed(() => genres.value.map((g) => ({ name: g.name, a: (g.shares[0] ?? 0) * 100, b: (g.shares[1] ?? 0) * 100 })));
 const ratingLists = computed(() => [
@@ -91,6 +93,8 @@ const matrixMax = computed(() => Math.max(0.01, ...genres.value.flatMap((g) => g
         </li>
       </ul>
     </Panel>
+
+    <GroupAwards v-if="cmp.awards.length" :awards="cmp.awards" :avatar-of="avatarOf" />
 
     <Panel :title="$t('group.sum.genres')">
         <template #actions><InfoTip :text="$t('group.sum.genresDesc')" /></template>
