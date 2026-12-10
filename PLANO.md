@@ -1,26 +1,140 @@
+# Crowdpleaser — feature map
 
-## Rodada: match, busca, exportação de imagem
+Reference for where each feature lives. Update the feature's section when it changes (don't append a new "round" section); add one line to the changelog at the end.
 
-- **Match (métrica principal)**: `analysis/group.rs::match_parts/match_percent`. Média ponderada de notas (35%), gêneros (30%), filmes em comum (20%) e diretores (15%); componente sem dados sai da conta e os pesos são redistribuídos. Poucas notas em comum são puxadas para 50% (priori de 5 filmes). `Comparison.groupMatch` = média dos pares. Aparece na Comparação (anel + decomposição), no Grupo (anel + ranking de pares) e em cada perfil (match com o principal).
-- **Seletor com busca**: `Combobox.vue` (teclado, acentos ignorados) usado por `PersonPicker`.
-- **Exportar imagem**: `ShareModal.vue` + `share/render.ts` (canvas: quadrado, vertical, horizontal). Pôsteres via comando `fetch_image` (somente hosts do IMDb/Amazon); PNG salvo em Downloads por `save_image`; "copiar" usa a área de transferência.
-- **Perfil principal**: cartão no topo do menu lateral e cartão maior na página Perfis.
+## Conventions
 
-## Paginação e exportação de imagem (atualização)
-- Listas de recomendações: 20 candidatos, paginação de 5 ou 10 por página (preferência em localStorage).
-- Imagem exportada: apenas fotos de perfil (até 4, o resto vira "+N") e o % de match; sem nomes, veredito ou marca. Pôsteres em grade, 1, 5 ou 10 por imagem, nos formatos quadrado/story/wide. Avatares do Letterboxd entram pela allowlist de `fetch_image` (`ltrbxd.com`).
+- **Stack:** Tauri 2 (Rust, SQLite via rusqlite) + Vue 3 + Pinia + vue-i18n + Tailwind 4. App name **Crowdpleaser** (`lib/brand.ts`, productName, crate `crowdpleaser`, User-Agent). Tauri `identifier` stays `com.w11.letterbox-analyzer` on purpose: changing it moves the data folder and loses the DB.
+- **Routes** (`src/router/index.ts`): `/perfis` Profiles, `/analise` Stats, `/grupo` Match, `/roleta` Roulette. `/comparar` → `/grupo`, `/config` → `/perfis` (settings is a modal).
+- **New Tauri command:** fn in `src-tauri/src/commands/<area>.rs` → register in `lib.rs` `invoke_handler` → wrapper in `src/api.ts` → types in `src/types.ts`.
+- **Heavy reads** (`profile_stats`, `compare_profiles`, `analyze_group`) are `async` + `spawn_blocking` on the read-only connection (`db::open_reader`, WAL).
+- **No sync command touches the DB:** a sync Tauri command runs on the window thread, so waiting for the DB lock (held by a download or the IMDb import) froze the UI. Every command that uses `Db` is `async` + `commands::blocking` (`list_profiles`, `remove_profile`, `get/set_setting`, `import_status`, `imdb_cache_info`, `retry_unmatched`, `posters_status`, `db_status`).
+- **Errors:** backend returns `AppError` codes (`error.rs`), never UI text; front translates in `lib/errors.ts` with `errors.*` keys.
+- **i18n:** every string in `src/i18n/pt-BR.ts`, `en.ts`, `fr.ts` (all three). Remove unused keys.
+- **DB schema:** append a migration to the list in `db.rs` (index+1 = `PRAGMA user_version`). Current: **v7**.
+- **Settings (key → text):** `store/settings.rs` `keys` (`main_profile_id`, `last_import_at`, `last_posters_at`, `suggestions:{owner}`, `full_sync:{user}`). Front localStorage keys in `lib/storage.ts` (`lb.pageSize`, `lb.statsUnits`, `lb.roulette`).
+- **Events** (`commands::events`): `sync-progress`, `check-progress`, `imdb-progress`, `posters-progress`, `poster-ready`, `suggest-progress`.
+- **Shared state:** `Db` (`lock()`/`with()`), `Jobs` (single-instance background jobs), `Letterboxd(Client, ProfileTurn)` — one shared, rate-limited Letterboxd client.
+- **Tests:** Rust unit tests inline; scraper fixtures in `tests/fixtures/*.html` (account `Test_User`). letterboxd.com / imdb.com are unreachable from test envs → parsers tested on synthetic HTML.
 
-## Nome, imagem e gêneros (atualização)
-- Nome do app: **Letterbox Group Hug** (título, barra, janela, productName, crate). O `identifier` do Tauri continua `com.w11.letterbox-analyzer` de propósito: mudar criaria outra pasta de dados e perderia o banco atual.
-- Imagem: nomes sob as fotos; com 2 pessoas, foto — anel de match — foto; com 3+ (ou formato wide), anel em cima e fotos centralizadas embaixo.
-- Recomendações: o backend devolve um conjunto de 200 candidatos; "Geral" mostra os 20 melhores e cada chip de gênero mostra os 20 melhores daquele gênero, renumerados de 1. A exportação de imagem usa a lista que está na tela. Pôsteres são buscados só para a página visível (`useLazyPosters`).
+## Architecture map
 
-## Análise de grupo e dupla (fusão da Comparação)
-- A tela "Comparação" foi removida (`/comparar` redireciona para `/grupo`); a tela se chama **Grupo e dupla**.
-- Quem participa vem dos checkboxes da barra lateral. Com 2 pessoas aparecem as leituras de dupla: só de um / dos dois / só do outro e barras de gêneros lado a lado. Com 3+, os mesmos números viram médias, há "quem assistiu o quê" e uma matriz de gêneros por pessoa. A aba "Duplas" (ranking) só existe com 3+.
-- O hero mostra o match e o detalhamento (média dos componentes entre as duplas, `meanParts`).
-- Seletores de perfil: barra separando o perfil principal dos demais.
+| Layer | Files |
+|---|---|
+| Commands | `commands/{profiles,suggestions,imdb_import,posters,analysis,settings,data,share}.rs`, `commands/mod.rs` (state, events) |
+| Storage | `db.rs` (migrations, open/open_reader), `store/{profiles,films,posters,settings}.rs`, `store/mod.rs` (`NO_MATCH`, wipe, tests) |
+| Scraper | `scraper/http.rs`, `scraper/parse.rs` (HTML/RSS parsers), `scraper/sync.rs` (`scrape_profile`, `latest_activity`, `fetch_people`) |
+| IMDb | `imdb.rs` (download, `compact`, `match_films`, `match_cast`, `Phase`) |
+| Analysis | `analysis/load.rs` (`Dataset`, `FilmBrief`), `stats.rs`, `group.rs` (match), `recommend.rs`, `affinity.rs`, `roulette.rs` |
+| Other | `net.rs` (HTTP clients, pacing), `posters.rs`, `share.rs` (image allowlist/save), `error.rs` |
+| Front shell | `App.vue` (sidebar, modals, activity), `stores/{app,profiles,imdb,posters,selection,ui}.ts` |
+| Front views | `views/ProfilesView.vue`, `views/AnalysisView.vue`, `views/GroupView.vue`, `views/RouletteView.vue` |
 
-## Git
-- `.gitignore` cobre target, bancos locais, `.env`, chaves e TSV do IMDb. O banco real fica na pasta de dados do app, fora do repositório.
-- `tests/fixtures/*.html` são páginas de uma conta de teste (`Test_User`); `film_page.html` não era usado e foi removido.
+## Features
+
+### 1. Profiles: add, sync, remove, main profile
+- **Back:** `commands/profiles.rs` (`add_profile`, `sync_profile`, `list_profiles`, `remove_profile`); `store/profiles.rs`; `scraper/sync.rs::scrape_profile`; `parse.rs` (`parse_username`, `parse_profile`, `parse_film_list`).
+- **Front:** `ProfilesView.vue`, `ProfileCard.vue`, `AddProfileModal.vue`, `stores/profiles.ts` (`add`, `resync`, `remove`, `setMain`), `lib/profile.ts`. Main profile card at top of sidebar (`App.vue`) and bigger card in Profiles. Pickers separate main profile from the rest.
+- **i18n:** `profiles.*`, `sync.*`.
+
+### 2. Incremental sync & "Sync all"
+- Reads `/{user}/films/by/added/` newest-first; stops when read + known-unseen = profile total (usually 1 page); if counts don't reconcile, reads to the end. Full read every 30 days (`full_sync:{user}`, `store::needs_full_sync`) or Shift+click "Sync". Watchlist always read in full.
+- **Back:** `commands/profiles.rs::sync_profile` (`full` flag), `store/profiles.rs` (`watched_items`, `needs_full_sync`), `scraper/sync.rs::scrape_profile`.
+- **Front:** `stores/profiles.ts` (`resync(p, full)`, `syncAll`), button in `ProfilesView.vue`.
+
+### 3. Download queue (one profile at a time)
+- **Back:** `commands/mod.rs` `ProfileTurn` (fair tokio mutex, `Letterboxd.1`).
+- **Front:** `stores/profiles.ts` (`enqueue`, `dequeue`, `runNow`, `syncSteps`, `progressPct`); queue state shown in `SuggestionsModal.vue` (queued/position/remove, downloading %, error + retry, added) and `DataModal.vue`. A profile already in the list that is queued (Sync all, Update the out-of-sync) shows a "Queued to download · Nº" badge in `ProfileStatus.vue` (`status.queuedDownload`); `ProfilesView.vue` lists separate queue cards only for new usernames (`queuedNew`), so names are never repeated at the end of the list.
+- `runNow` reloads the list without `await`, so the next queued profile starts as soon as a download ends. Suggestions show the active download in the banner (name, step, %, bar) and on its card ("Downloading · N%").
+
+### 4. Profile status: Em dia / Discrepante (count-based check)
+- "Check" reads profile page, watchlist page 1 and diary RSS (`/{user}/rss/`); all equal to last download = **Em dia**, else **Discrepante** (tooltip says what). Shows "Baixado em dd/mm/aaaa". Rating edits without a new diary entry are undetectable.
+- Auto-check on app open for profiles not checked in >1 h (`stores/profiles.ts::autoCheck` from `init`).
+- **Check queue:** every check (button, Check all, auto) goes through one queue in `stores/profiles.ts` (`enqueueChecks`/`drainChecks`): one profile at a time, no duplicates, profiles downloading or queued for download are skipped; the shared client still paces each request. `check_profile` emits `check-progress` (step 1 profile, 2 watchlist, 3 diary). `checkRun` holds the round (total/done/ok/changed/failed) and `checkPct` the % (done + current step/3).
+- **Display:** `CheckPanel.vue` (Profiles view and `DataModal.vue`): bar with %, current profile and step, how many wait, Stop; at the end a summary (up to date / out of sync / errors) and "Update the out-of-sync" (`syncChanged`). An automatic round with nothing to report hides itself after 6 s. `ProfileStatus.vue` shows "queued"/"checking: step n/3", the diffs inline ("+3 films · new diary entry") and "checked X ago".
+- **Back:** `commands/profiles.rs::check_profile`, `store/profiles.rs` (`record_profile_check`, `record_profile_error`), `parse.rs::parse_rss_latest`, `sync.rs::latest_activity`; migrations v5 (last error/attempt, remote film count) and v7 (`remote_watchlist_count`, `synced_activity`, `remote_activity`).
+- **Front:** `lib/profileHealth.ts`, `ProfileStatus.vue`, `CheckPanel.vue`, `stores/profiles.ts` (`check`, `checkAll`, `stopChecks`, `syncChanged`), Check buttons in `ProfilesView.vue` and `DataModal.vue`. **i18n:** `status.*`, `check.*`.
+
+### 5. Profile suggestions (friends/following)
+- **Back:** `commands/suggestions.rs::suggest_profiles`, `sync.rs::fetch_people`, `parse.rs::parse_people_list`; cached in `suggestions:{owner}`; event `suggest-progress`.
+- **Front:** `SuggestionsModal.vue`, mounted once in `App.vue` and opened through `stores/ui.ts::suggestOpen` (closing and reopening keeps the list and the queue). No search box. Progress per card computed once per event (`progress` map). Queued profiles also appear as cards in `ProfilesView.vue` (position, remove, open suggestions), the Suggestions button shows the queue size, and the sidebar activity lists "N in queue". **i18n:** `suggest.*`.
+
+### 6. IMDb import
+- Phases (`imdb::Phase`): Download → Compact → Basics → Ratings → Crew → Names → Lookup → Saving → Cast.
+- Download only if a file is missing, or unmatched films remain and files are >7 days old (`ensure_files`, `is_stale`). Each import only processes films without data.
+- A download that finishes while an import runs sets `RERUN` (`imdb_import::launch`): another round runs right after, so new films are never left pending. The Lookup phase calls `ProfileTurn::wait_idle` before each request, so profile downloads go first.
+- **Compact:** rewrites the 5 TSVs keeping only what the app reads (non-episode/non-game titles, their ratings/directors, top 8 actors, referenced names). First line `#crowdpleaser-slim v1` (`is_slim`); old files compacted once; original file date kept. 1.4 GB → ~200 MB. Measuring tools (`measure_slim.py`, `slimtool`) live only in the project files, not in the repo.
+- **Lookup:** films not matched by title (different title, or tvSeries) → open `/film/<slug>/` on Letterboxd, read IMDb link (`parse_film_imdb_id`), match directly by `tconst` (any type).
+- **Cast:** `title.principals.tsv.gz`, first 8 actors per matched film incl. backfill; migration v6 (`film_actor`, `film.cast_fetched_at`); `ImportProgress.castPending` keeps Import enabled.
+- **Back:** `imdb.rs`, `commands/imdb_import.rs` (`import_status`, `start_import`, `stop_import`, `imdb_cache_info`, `retry_unmatched`, `clear_imdb_cache`), `store/films.rs` (`pending_import`, `save_film_details`, `pending_cast`, `save_cast`, `reset_unmatched`, `mark_film_failed`).
+- **Front:** `stores/imdb.ts` (phases, `start`, `stop`, `retryUnmatched`, `clearCache`), `DataModal.vue`, `StepList.vue`, `ProgressBar.vue`. **i18n:** `imdb.*`.
+
+### 7. Films missing IMDb data
+- **Back:** `commands/imdb_import.rs::missing_films(profileId?)`, `store/films.rs::missing_films` (reason: pending / not found / error).
+- **Front:** `MissingFilmsModal.vue` (mounted in `App.vue`), opened via `stores/ui.ts::showMissing` from Stats ("See which") and `DataModal.vue`. **i18n:** `missing.*`.
+
+### 8. Posters
+- **Back:** `commands/posters.rs` (`posters_status`, `start_posters`, `stop_posters`, `fetch_posters`), `posters.rs`, `store/posters.rs`; events `posters-progress`, `poster-ready`.
+- **Front:** `stores/posters.ts`, `composables/useLazyPosters.ts` (visible page only), `lib/posters.ts`. **i18n:** `posters.*`.
+
+### 9. Downloads modal (activity center)
+- `DataModal.vue`: profiles with status + queue, last IMDb import (`last_import_at`), last poster run (`last_posters_at`), Check all, missing films link. "Import" buttons in Stats and Match open this modal (`stores/ui.ts`). **i18n:** `data.*`, `activity.*`.
+
+### 10. Stats screen (`/analise`)
+- **Back:** `commands/analysis.rs::profile_stats` → `analysis/stats.rs::compute` (`Stats`: `totals`, `genres`, `directors`, `actors`, `decades`, `runtimes`, `ratings`, `taste`).
+- **Front:** `views/AnalysisView.vue`; header with profile picker is **sticky**. Card pairs of similar height: genres|ratings, directors|actors, decades|duration; "You × audience" full width. Uses `StatCard`, `Panel`, `BarList`, `InfoTip`, `PersonPicker`. **i18n:** `analysis.*`, `units.*`, `taste.*`.
+- **Nº / % and order:** one `UnitToggle` and one `SortToggle` in the sticky header (not per card), persisted together in `lb.statsUnits` as `{unit, sort}` (old per-chart values: genres wins). Nº/% applies to genres, ratings, decades, duration; directors/actors stay counts. Order "natural" (ratings 5★→0.5★, decades and durations in sequence) or "largest first" applies to ratings, decades, duration; genres/directors/actors are always by count. % base: genres = watched with IMDb data (`totals.detailed`), decades = watched with year, ratings = rated.
+- **Switching profile** keeps the old charts on screen (dimmed, `aria-busy`) until the new ones arrive, so the page height and scroll position don't jump.
+- **Top actors:** `stats.rs` (`top_people`), needs Cast phase data.
+- **Chart colors:** one color per chart, all from the accent's green/teal family: tokens `--chart-1..6` in `style.css` (light and dark values, each >= 3:1 on the surface; Tailwind `bg-chart-N`). Genres 1 (lime), ratings 2 (dark green), directors 3 (ochre), actors 4 (teal), decades 5 (petrol), duration 6 (olive); `BarList` takes `color`. You × audience keeps accent/accent-2 (above/below). Text never uses chart colors.
+- **Ratings card:** horizontal `BarList` like the other charts (dark green), plus a summary line (average, most given, films rated) via `analysis.ratingsSummary`.
+- **Duration card:** `stats.rs::runtime_bucket` (<80, 80–99, 100–119, 120–149, 150+), with Nº/%.
+- **You × audience:** `TasteChart.vue`, `stats.rs::taste` (your rating − IMDb rating on 0–5: overall mean, per genre with 3+ films, top 5 each side).
+
+### 11. Match screen (`/grupo`)
+- Participants come from sidebar checkboxes (`stores/selection.ts`). 2 people = pair view (only A / both / only B, side-by-side genre bars); 3+ = averages, who-watched-what, genre matrix, "Pairs" tab.
+- **Best matches × biggest mismatches / Cliques tab:** `CliqueHighlights.vue` shows two lists side by side (highest / lowest match %, never the same group in both; with few groups half goes to each side) and, with `all`, the full list (max 100 rows) when it doesn't fit. `lib/cliques.ts::cliques(pairs, ids, k)`: every group of k people, match = mean of the pair matches inside it (same rule as the group match), plus its weakest pair; capped at `MAX_CLIQUES` combinations. Overview (3+ people) shows pairs, up to 3 each. Tab "Panelinhas" (`group.tabs.cliques`, 3+ people) has a size slider from 2 to the number of checked people (duos, trios, quartets…), up to 5 each. **i18n:** `match.topMatches`, `match.topDiscrepancies`, `match.allGroups`, `match.cliqueSize`, `match.sizes.*`, `match.tooMany`, `match.weakest`.
+- **Rating disagreements × agreements:** `group.rs` returns `disagreements` (spread ≥ 1★) and `agreements` (everyone who rated within `MAX_AGREE_SPREAD` = 0.5★; more raters first, then smaller spread, higher mean), 15 each; shown side by side in `GroupOverview.vue` below the full-width genre card. **i18n:** `group.disagree*`, `group.agree*`, `group.noAgree`.
+- **Match %:** `analysis/group.rs::match_parts/match_percent` — weighted ratings 35%, genres 30%, shared films 20%, directors 15%; missing components drop out and weights redistribute; few shared ratings pulled toward 50% (prior of 5 films). Group match = mean of pairs (`lib/match.ts::meanParts`).
+- **Back:** `commands/analysis.rs::analyze_group` (loads once, returns comparison + recommendations; stale responses discarded), `compare_profiles`, `analysis/group.rs`, `recommend.rs`, `affinity.rs`, `load.rs`.
+- **Front:** `views/GroupView.vue`, `GroupOverview.vue`, `CliqueHighlights.vue`, `lib/cliques.ts`, `MatchRing.vue`, `MatchBreakdown.vue`, `DualBars.vue`, `OverlapList.vue`, `Tabs.vue`, `AvatarStack.vue`. **i18n:** `match.*`, `group.*`.
+
+### 12. Recommendations
+- Backend returns 200 candidates; "All" shows top 20, each genre chip its top 20 renumbered. Filter All/Unseen + Settings button in the same tab. Paging 5/10 (`lb.pageSize`).
+- **Back:** `analysis/recommend.rs::recommend_dataset` (`RecommendConfig`).
+- **Front:** `GroupView.vue`, `FilmCard.vue` (reason tags with icons/avatars, full text in tooltip), `GenreFilter.vue`, `RecommendSettingsModal.vue`, `Pager.vue`, `composables/{usePaging,useGenreBoard}.ts`, `lib/recommend.ts`. **i18n:** `film.*`, `reason.*`, `genres.*`, `pager.*`.
+
+### 13. Share image export
+- Canvas render (square / story / wide): profile photos (up to 4, rest "+N", names below), match ring, poster grid of 1/5/10 from the list on screen.
+- **Back:** `commands/share.rs` (`fetch_image` — allowlisted IMDb/Amazon/`ltrbxd.com`, safe redirects, size cap; `save_image` → Downloads), `share.rs`.
+- **Front:** `ShareModal.vue`, `share/render.ts`. **i18n:** `share.*`.
+
+### 14. Settings & data
+- `SettingsModal.vue` (opened from sidebar): language (`LanguageSelect.vue`), theme (`lib/theme.ts`), table names, DB size, wipe (`ConfirmDialog.vue`).
+- **Back:** `commands/settings.rs` (`get_setting`, `set_setting`), `commands/data.rs` (`db_status`, `wipe_all_data`), `store/mod.rs::wipe_all`. **i18n:** `settings.*`.
+
+### 15. Shell / shared UI
+- `App.vue` + `TitleBar.vue` (custom window), `BrandMark.vue`, sidebar nav (`nav.*`, `sidebar.*`). Person search: `Combobox.vue` + `combo.ts` (keyboard, accent-insensitive) used by `PersonPicker.vue`. KPI grid `.kpi-grid` in `style.css`, `InfoTip` for explanations, `EmptyState`, `Modal`, `Icon`, `Avatar`.
+
+### 16. Roulette (`/roleta`)
+- Three steps (stepper at the top, state kept in `stores/roulette.ts` when leaving the page):
+  - Stepper: three big buttons, always clickable when a profile is on the wheel (step 2 without a winner = plain group suggestions); step 3 has no back buttons.
+  1. **Wheel:** `RouletteWheel.vue` (SVG, one slice per person, `--chart-N` colors, fixed pointer at the top, 4.5 s CSS spin; 0 s with reduced motion). People = sidebar-checked profiles + extra people without Letterboxd (name only, italic, saved in `lb.roulette`). `lib/roulette.ts`: `pickPerson` (plain uniform draw; the "don't repeat" option was removed at the user's request), `wheelTarget` (angle that stops in the winner's slice). Draws use `crypto.getRandomValues`.
+  2. **Suggestions:** same recommender as Match (`recommend.rs`) with `RecommendConfig.focus` = winner's profile and `focusShare` (Light 0.4 / Strong 0.6 / Almost only theirs 0.9 of the total member weight): weighted mean in genre/director affinity and watchlist score; films the focus already saw are dropped. Uses the saved Match settings (`recommender_config`). Extra person won → plain group suggestions + nudge to step 3. All/Unseen, genre chips (`useGenreBoard`), pager, `FilmCard`, "Draw one of these" (weight = score²).
+  3. **Look up:** title search (accent/case-insensitive, trailing year filters, e.g. "dune 2021") over films any downloaded profile has; per member: seen (+rating, like) / wants to see / not seen.
+- **Back:** `recommend.rs` (`focus`, `focus_share`, test `focus_favors_that_member_and_drops_what_they_saw`), `analysis/roulette.rs::lookup` (+tests); commands `roulette_suggestions(ids, config)`, `lookup_film(query, ids)` in `commands/analysis.rs`.
+- **Front:** `views/RouletteView.vue`, `components/RouletteWheel.vue`, `lib/roulette.ts`, `stores/roulette.ts` (`lb.roulette`: extras, focus level, unseen filter), nav item in `App.vue` (icon `dice`). `useLazyPosters` is generic (any `{id, posterUrl, hasDetails}`). **i18n:** `roulette.*`, `nav.roulette`.
+
+## Changelog
+- Match metric, searchable picker, image export, pagination.
+- Comparison merged into Match; code split into `commands/`, `store/`, `net.rs`; enums for states; `AppError` codes; analyses off main thread.
+- Renamed to Crowdpleaser; Match tabs; compact film cards; profile status badges (v5); shared Letterboxd client.
+- Nº/% toggles, actors card (v6), You × audience, missing-films modal, settings as modal.
+- IMDb lookup via Letterboxd link, sticky Stats header, duration card, profile download queue, count-based status (v7).
+- 2026-12-05: slim IMDb files, incremental profile sync, auto-check on open, Sync all.
+- 2026-12-05: profile check queue with % and steps (`check-progress`, `CheckPanel`), inline diffs; one color per Stats chart (`--chart-1..6`).
+- 2026-12-05: DB commands async (no UI freeze), suggestions modal app-wide without search, queued profiles visible, ratings card fills its height.
+- 2026-12-05: shared Nº/% and order controls in the Stats header, ratings as horizontal bars, no scroll jump on profile switch, clearer active download in suggestions, IMDb import reruns for profiles downloaded mid-import.
+- 2026-12-09: Roulette screen (who picks, weighted film draw, "has anyone seen it?"), Match best matches × biggest mismatches, queued existing profiles no longer repeated at the end of the profile list.
+- 2026-12-10: Roulette redone as 3 steps: big wheel with extra people without Letterboxd, suggestions focused on the winner (`RecommendConfig.focus`), look-up.
+- 2026-12-10: Match "Panelinhas" tab with group-size slider (pairs, trios…), rating agreements card; roulette draw without rotation.
