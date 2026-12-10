@@ -54,10 +54,25 @@ onMounted(async () => {
 });
 watch(() => route.path, () => (menuOpen.value = false));
 
+// Troca de tela como rolo de filme: descer no menu puxa a película para cima, subir puxa para baixo.
+const NAV_ORDER = ["/perfis", "/analise", "/grupo", "/roleta"];
+const reelDir = ref<"reel-next" | "reel-prev">("reel-next");
+const reeling = ref(false);
+const mainEl = ref<HTMLElement | null>(null);
+watch(
+  () => route.path,
+  (to, from) => {
+    const i = NAV_ORDER.indexOf(to);
+    const j = NAV_ORDER.indexOf(from);
+    reelDir.value = i >= 0 && j >= 0 && i < j ? "reel-prev" : "reel-next";
+    mainEl.value?.scrollTo({ top: 0 });
+  },
+);
+
 const analyses = [
   { to: "/analise", key: "nav.analysis", icon: "chart" },
   { to: "/grupo", key: "nav.group", icon: "group" },
-  { to: "/roleta", key: "nav.roulette", icon: "dice" },
+  { to: "/roleta", key: "nav.roulette", icon: "roulette" },
 ];
 </script>
 
@@ -188,12 +203,14 @@ const analyses = [
     <SettingsModal />
     <SuggestionsModal :open="ui.suggestOpen" @close="ui.suggestOpen = false" />
 
-    <main class="min-h-0 min-w-0 flex-1 overflow-y-auto">
-      <div class="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-        <!-- troca de tela: corte rápido (a claquete do título bate na entrada) -->
+    <main ref="mainEl" class="min-h-0 min-w-0 flex-1 overflow-y-auto" :class="{ 'overflow-hidden': reeling }">
+      <!-- tela que sai e tela que entra dividem a mesma célula da grade e deslizam juntas, como película -->
+      <div class="relative mx-auto grid w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8" :class="{ 'overflow-clip': reeling, [reelDir]: reeling }">
+        <span v-if="reeling" class="reel-edge left-0" aria-hidden="true" />
+        <span v-if="reeling" class="reel-edge right-0" aria-hidden="true" />
         <RouterView v-slot="{ Component, route: r }">
-          <Transition name="page" mode="out-in">
-            <component :is="Component" :key="r.path" />
+          <Transition :name="reelDir" @before-leave="reeling = true" @after-enter="reeling = false" @enter-cancelled="reeling = false">
+            <component :is="Component" :key="r.path" class="[grid-area:1/1]" />
           </Transition>
         </RouterView>
       </div>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { RouterLink } from "vue-router";
 import { api, errorText, SETTINGS } from "../api";
 import { usePaging } from "../composables/usePaging";
@@ -105,9 +105,17 @@ function ticksUntilStop(from: number, to: number, slice: number): Promise<void> 
   });
 }
 
+/** direção da troca de passo: avançar desliza para a esquerda, voltar para a direita */
+const stepDir = ref<"step-next" | "step-prev">("step-next");
 function go(step: 1 | 2 | 3) {
+  if (step === r.step) return;
+  stepDir.value = step > r.step ? "step-next" : "step-prev";
   r.step = step;
-  nextTick(() => document.getElementById("roulette-step")?.scrollIntoView({ block: "start", behavior: reduced ? "auto" : "smooth" }));
+}
+/** depois da troca: se o topo dos passos ficou acima da tela, rola até ele (sem brigar com a animação) */
+function revealStep() {
+  const el = document.getElementById("roulette-step");
+  if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: "start", behavior: reduced ? "auto" : "smooth" });
 }
 
 // ---- passo 2: sugestões ----
@@ -215,7 +223,7 @@ const steps = computed(() => [
       </button>
     </PageHeader>
 
-    <EmptyState v-if="!profiles.profiles.length && !r.extras.length" icon="dice" :title="$t('group.addFirst')" :text="$t('group.addFirstText')">
+    <EmptyState v-if="!profiles.profiles.length && !r.extras.length" icon="roulette" :title="$t('group.addFirst')" :text="$t('group.addFirstText')">
       <RouterLink to="/perfis" class="btn btn-primary">{{ $t("group.goProfiles") }}</RouterLink>
     </EmptyState>
 
@@ -245,15 +253,16 @@ const steps = computed(() => [
 
       <p v-if="error" class="notice notice-danger mb-4" role="alert">{{ error }}</p>
 
-      <div id="roulette-step" class="scroll-mt-4">
-        <Transition name="page" mode="out-in">
+      <!-- os passos ocupam a mesma célula da grade: o que sai e o que entra se cruzam sem pulo de altura -->
+      <div id="roulette-step" class="grid scroll-mt-4 overflow-x-clip">
+        <Transition :name="stepDir" @after-enter="revealStep">
         <!-- 1. roleta -->
-        <div v-if="r.step === 1" class="grid items-start gap-6 lg:grid-cols-[minmax(0,30rem)_1fr]">
+        <div v-if="r.step === 1" class="grid items-start gap-6 [grid-area:1/1] lg:grid-cols-[minmax(0,30rem)_1fr]">
           <div class="mx-auto w-full max-w-[30rem]">
             <RouletteWheel v-if="people.length" :people="people" :angle="r.angle" :duration="SPIN_MS" :winner="r.winner" :spinning="spinning" />
             <EmptyState v-else icon="users" :title="$t('roulette.needPeople')" :text="$t('roulette.needPeopleText')" />
             <button class="btn btn-primary mt-5 h-12 w-full text-base" :disabled="spinning || people.length < 2" @click="spin()">
-              <Icon name="dice" :size="18" :class="spinning ? 'animate-spin' : ''" />{{ spinning ? $t("roulette.spinning") : $t("roulette.spin") }}
+              <Icon name="roulette" :size="18" :class="spinning ? 'animate-spin' : ''" />{{ spinning ? $t("roulette.spinning") : $t("roulette.spin") }}
             </button>
           </div>
 
@@ -305,7 +314,7 @@ const steps = computed(() => [
         </div>
 
         <!-- 2. sugestões -->
-        <div v-else-if="r.step === 2" class="space-y-3">
+        <div v-else-if="r.step === 2" class="space-y-3 [grid-area:1/1]">
           <div class="card flex flex-wrap items-center gap-x-5 gap-y-3 p-4">
             <Avatar v-if="winner" :src="winner.avatarUrl" :name="winner.name" :size="40" />
             <div class="min-w-0 flex-1 basis-56">
@@ -352,7 +361,7 @@ const steps = computed(() => [
               </button>
             </div>
             <div class="flex flex-wrap gap-2">
-              <button class="btn btn-secondary btn-sm" :disabled="!list.length" @click="drawOne()"><Icon name="dice" :size="15" />{{ $t("roulette.drawOne") }}</button>
+              <button class="btn btn-secondary btn-sm" :disabled="!list.length" @click="drawOne()"><Icon name="roulette" :size="15" />{{ $t("roulette.drawOne") }}</button>
               <button class="btn btn-secondary btn-sm" @click="go(3)"><Icon name="search" :size="15" />{{ $t("roulette.somethingElse") }}</button>
             </div>
           </div>
@@ -360,7 +369,7 @@ const steps = computed(() => [
 
           <div v-if="drawn" class="rounded-xl border-2 border-accent p-1.5" role="status">
             <div class="flex items-center justify-between gap-2 px-2 pb-1.5 pt-0.5 text-xs font-medium text-accent">
-              <span class="flex items-center gap-1.5"><Icon name="dice" :size="13" />{{ $t("roulette.drawn") }}</span>
+              <span class="flex items-center gap-1.5"><Icon name="roulette" :size="13" />{{ $t("roulette.drawn") }}</span>
               <button class="btn btn-ghost btn-sm h-6 !px-1" :aria-label="$t('common.close')" @click="drawn = null"><Icon name="x" :size="13" /></button>
             </div>
             <FilmCard :film="drawn" :rank="drawnRank" :people="members" />
@@ -379,7 +388,7 @@ const steps = computed(() => [
         </div>
 
         <!-- 3. consulta -->
-        <div v-else class="space-y-4">
+        <div v-else class="space-y-4 [grid-area:1/1]">
           <Panel :title="$t('roulette.lookupTitle')" :description="$t('roulette.lookupHint')">
             <div class="relative">
               <Icon name="search" :size="16" class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />

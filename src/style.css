@@ -45,6 +45,7 @@
   --marquee: #e0a91b;
   --tip-bg: #1c1f24;
   --tip-fg: #f4f2ea;
+  --tip-border: #1c1f24;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -69,8 +70,9 @@
   --slate-ink: #0a0c0f;
   --slate-chalk: #e9e6dc;
   --marquee: #ffd35c;
-  --tip-bg: #eae7dd;
-  --tip-fg: #15181d;
+  --tip-bg: #232a34;
+  --tip-fg: #e6e9ee;
+  --tip-border: #3a4452;
 }
 
 @theme inline {
@@ -121,20 +123,6 @@ body {
 /* ---------------------------------------------------------------------------
    Cinema: claquete, película, letreiro, tooltip e transições.
    --------------------------------------------------------------------------- */
-/* listras diagonais da claquete */
-.slate-stripes {
-  background: repeating-linear-gradient(-55deg, var(--slate-ink) 0 10px, var(--slate-chalk) 10px 20px);
-}
-/* claquete do título: a haste "bate" quando a tela abre */
-.slate-clap {
-  transform-origin: 2px 100%;
-  animation: slate-clap 420ms cubic-bezier(0.5, 0, 0.2, 1) both;
-}
-@keyframes slate-clap {
-  0% { transform: rotate(-16deg); }
-  70% { transform: rotate(1.5deg); }
-  100% { transform: rotate(0deg); }
-}
 /* borda de película (furos) na lateral da barra */
 .film-edge {
   background-image: radial-gradient(circle at 50% 50%, var(--bg) 0 2.2px, transparent 2.6px);
@@ -181,6 +169,7 @@ body {
   border-radius: 6px;
   background: var(--tip-bg);
   color: var(--tip-fg);
+  border: 1px solid var(--tip-border);
   font-size: 12px;
   line-height: 1.45;
   white-space: pre-line;
@@ -221,18 +210,52 @@ body {
   transform: translateY(0);
 }
 
-/* troca de tela e de passo: um corte rápido, sem deslizar a página inteira */
-.page-enter-active,
-.page-leave-active {
-  transition: opacity 160ms ease, transform 200ms cubic-bezier(0.2, 0.7, 0.2, 1);
+/* Troca de tela como rolo de filme: a película corre na vertical (para cima ao descer no menu,
+   para baixo ao subir), com as bordas perfuradas correndo junto. */
+.reel-next-enter-active,
+.reel-next-leave-active,
+.reel-prev-enter-active,
+.reel-prev-leave-active {
+  transition: transform 460ms cubic-bezier(0.65, 0, 0.25, 1), opacity 460ms ease, filter 460ms ease;
 }
-.page-enter-from {
-  opacity: 0;
-  transform: translateY(6px);
+.reel-next-enter-from { transform: translateY(65vh); opacity: 0.2; filter: blur(2px); }
+.reel-next-leave-to { transform: translateY(-65vh); opacity: 0.2; filter: blur(2px); }
+.reel-prev-enter-from { transform: translateY(-65vh); opacity: 0.2; filter: blur(2px); }
+.reel-prev-leave-to { transform: translateY(65vh); opacity: 0.2; filter: blur(2px); }
+.reel-edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 10px;
+  z-index: 5;
+  pointer-events: none;
+  background-image: radial-gradient(circle at 50% 50%, var(--bg) 0 2.4px, transparent 2.8px);
+  background-size: 10px 16px;
+  background-color: var(--slate-ink);
+  opacity: 0.85;
+  animation: reel-run 460ms cubic-bezier(0.65, 0, 0.25, 1) both;
 }
-.page-leave-to {
-  opacity: 0;
+.reel-prev .reel-edge { animation-direction: reverse; }
+@keyframes reel-run {
+  from { background-position: 0 0; opacity: 0; }
+  20% { opacity: 0.85; }
+  80% { opacity: 0.85; }
+  to { background-position: 0 -320px; opacity: 0; }
 }
+
+/* Passos da roleta: avançar desliza para a esquerda, voltar para a direita (cruzando, sem pulo). */
+.step-next-enter-active,
+.step-next-leave-active,
+.step-prev-enter-active,
+.step-prev-leave-active {
+  transition: transform 300ms cubic-bezier(0.3, 0.7, 0.2, 1), opacity 220ms ease;
+}
+.step-next-leave-active,
+.step-prev-leave-active { pointer-events: none; }
+.step-next-enter-from { transform: translateX(48px); opacity: 0; }
+.step-next-leave-to { transform: translateX(-48px); opacity: 0; }
+.step-prev-enter-from { transform: translateX(-48px); opacity: 0; }
+.step-prev-leave-to { transform: translateX(48px); opacity: 0; }
 
 @media (prefers-reduced-motion: reduce) {
   *,
