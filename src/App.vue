@@ -70,17 +70,19 @@ const analyses = [
       <button class="btn btn-ghost btn-sm !px-2" :aria-label="$t('sidebar.openMenu')" @click="menuOpen = true">
         <Icon name="menu" :size="20" />
       </button>
-      <span class="font-semibold tracking-tight">{{ APP_NAME }}</span>
+      <span class="font-display text-lg font-extrabold tracking-wide">{{ APP_NAME }}</span>
     </div>
 
     <div v-if="menuOpen" class="fixed bottom-0 left-0 right-0 top-[var(--tb)] z-30 bg-black/50 md:hidden" @click="menuOpen = false" />
 
     <aside
-      class="fixed bottom-0 left-0 top-[var(--tb)] z-40 flex w-72 max-w-[85vw] -translate-x-full flex-col border-r border-border bg-surface transition-transform duration-200 md:static md:w-56 md:translate-x-0 lg:w-64 xl:w-72"
+      class="fixed bottom-0 left-0 top-[var(--tb)] z-40 flex w-72 max-w-[85vw] -translate-x-full flex-col border-r border-border bg-surface pr-2 transition-transform duration-200 md:relative md:w-56 md:translate-x-0 lg:w-64 xl:w-72"
       :class="{ 'translate-x-0': menuOpen }"
     >
+      <!-- borda de película -->
+      <span class="film-edge pointer-events-none absolute inset-y-0 right-0 w-2" aria-hidden="true" />
       <div class="flex h-14 shrink-0 items-center justify-between px-4" :class="{ 'md:hidden': ui.customTitlebar }">
-        <span class="flex items-center gap-2 font-semibold tracking-tight">
+        <span class="font-display flex items-center gap-2 text-xl font-extrabold tracking-wide">
           <BrandMark :size="28" />
           {{ APP_NAME }}
         </span>
@@ -188,7 +190,12 @@ const analyses = [
 
     <main class="min-h-0 min-w-0 flex-1 overflow-y-auto">
       <div class="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-        <RouterView />
+        <!-- troca de tela: corte rápido (a claquete do título bate na entrada) -->
+        <RouterView v-slot="{ Component, route: r }">
+          <Transition name="page" mode="out-in">
+            <component :is="Component" :key="r.path" />
+          </Transition>
+        </RouterView>
       </div>
     </main>
   </div>

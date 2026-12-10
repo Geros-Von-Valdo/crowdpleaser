@@ -1,5 +1,19 @@
 @import "tailwindcss";
 
+/* Letreiro: fonte condensada de cartaz, só em títulos, nome do app e números grandes. Embutida (sem internet). */
+@font-face {
+  font-family: "Big Shoulders Display";
+  font-weight: 700;
+  font-display: swap;
+  src: url("./assets/fonts/big-shoulders-display-latin-700-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Big Shoulders Display";
+  font-weight: 800;
+  font-display: swap;
+  src: url("./assets/fonts/big-shoulders-display-latin-800-normal.woff2") format("woff2");
+}
+
 /* ---------------------------------------------------------------------------
    Design tokens. Nomes semânticos; o tema (claro/escuro) troca só os valores.
    Acento verde-limão (meio-termo entre o verde do Letterboxd e o amarelo do IMDb) + azul-petróleo para a segunda série em gráficos.
@@ -25,6 +39,12 @@
   --chart-4: #0f7f76;
   --chart-5: #0b6e8c;
   --chart-6: #6b8e00;
+  /* cinema: listras da claquete (tinta/giz seguem o tema) e lâmpadas do letreiro */
+  --slate-ink: #1c1f24;
+  --slate-chalk: #f4f2ea;
+  --marquee: #e0a91b;
+  --tip-bg: #1c1f24;
+  --tip-fg: #f4f2ea;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -46,6 +66,11 @@
   --chart-4: #4db6ac;
   --chart-5: #5bb8d6;
   --chart-6: #a6cf3a;
+  --slate-ink: #0a0c0f;
+  --slate-chalk: #e9e6dc;
+  --marquee: #ffd35c;
+  --tip-bg: #eae7dd;
+  --tip-fg: #15181d;
 }
 
 @theme inline {
@@ -67,6 +92,7 @@
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
   --color-chart-6: var(--chart-6);
+  --font-display: "Big Shoulders Display", "Bahnschrift", "Arial Narrow", sans-serif;
   --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", sans-serif;
 }
 
@@ -92,6 +118,122 @@ body {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+/* ---------------------------------------------------------------------------
+   Cinema: claquete, película, letreiro, tooltip e transições.
+   --------------------------------------------------------------------------- */
+/* listras diagonais da claquete */
+.slate-stripes {
+  background: repeating-linear-gradient(-55deg, var(--slate-ink) 0 10px, var(--slate-chalk) 10px 20px);
+}
+/* claquete do título: a haste "bate" quando a tela abre */
+.slate-clap {
+  transform-origin: 2px 100%;
+  animation: slate-clap 420ms cubic-bezier(0.5, 0, 0.2, 1) both;
+}
+@keyframes slate-clap {
+  0% { transform: rotate(-16deg); }
+  70% { transform: rotate(1.5deg); }
+  100% { transform: rotate(0deg); }
+}
+/* borda de película (furos) na lateral da barra */
+.film-edge {
+  background-image: radial-gradient(circle at 50% 50%, var(--bg) 0 2.2px, transparent 2.6px);
+  background-size: 8px 14px;
+  background-repeat: repeat-y;
+  background-color: var(--surface-2);
+}
+/* moldura de lâmpadas do letreiro (resultado da roleta) */
+.marquee {
+  position: relative;
+  isolation: isolate;
+}
+.marquee::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 7px;
+  background: radial-gradient(circle, var(--marquee) 0 2.4px, color-mix(in srgb, var(--marquee) 25%, transparent) 3px, transparent 4.2px) 0 0 / 14px 14px;
+  -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  animation: marquee-chase 1.6s steps(8) 2, marquee-glow 2.4s ease-in-out 3.2s infinite alternate;
+  pointer-events: none;
+  z-index: -1;
+}
+@keyframes marquee-chase {
+  to { background-position: 14px 0; }
+}
+@keyframes marquee-glow {
+  from { opacity: 1; }
+  to { opacity: 0.55; }
+}
+.font-display {
+  font-family: var(--font-display);
+  font-feature-settings: "lnum";
+}
+
+/* tooltip próprio (lib/tooltip.ts) */
+.app-tooltip {
+  position: fixed;
+  z-index: 100;
+  max-width: min(22rem, calc(100vw - 12px));
+  padding: 0.45rem 0.65rem 0.5rem;
+  border-radius: 6px;
+  background: var(--tip-bg);
+  color: var(--tip-fg);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-line;
+  pointer-events: none;
+  box-shadow: 0 6px 20px -6px rgb(0 0 0 / 0.45);
+  opacity: 0;
+  transform: translateY(3px);
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+/* listra de claquete no topo do balão */
+.app-tooltip::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  border-radius: 6px 6px 0 0;
+  background: repeating-linear-gradient(-55deg, var(--accent) 0 5px, transparent 5px 10px);
+}
+.app-tooltip::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--arrow-x, 50%) - 5px);
+  top: 100%;
+  border: 5px solid transparent;
+  border-top-color: var(--tip-bg);
+}
+.app-tooltip[data-side="below"]::after {
+  top: auto;
+  bottom: 100%;
+  border-top-color: transparent;
+  border-bottom-color: var(--tip-bg);
+}
+.app-tooltip[data-side="below"] {
+  transform: translateY(-3px);
+}
+.app-tooltip.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* troca de tela e de passo: um corte rápido, sem deslizar a página inteira */
+.page-enter-active,
+.page-leave-active {
+  transition: opacity 160ms ease, transform 200ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.page-enter-from {
+  opacity: 0;
+  transform: translateY(6px);
+}
+.page-leave-to {
+  opacity: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -107,16 +249,24 @@ body {
    --------------------------------------------------------------------------- */
 @layer components {
   .btn {
-    @apply inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md border border-transparent px-3.5 text-sm font-medium transition-colors select-none disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md border border-transparent px-3.5 text-sm font-medium select-none disabled:cursor-not-allowed disabled:opacity-50;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 160ms ease, transform 90ms ease;
+  }
+  .btn:not(:disabled):active {
+    transform: translateY(1px) scale(0.985);
   }
   .btn-sm {
     @apply h-8 px-3 text-xs;
   }
   .btn-primary {
-    @apply bg-accent text-accent-fg hover:brightness-110 active:brightness-95;
+    @apply bg-accent text-accent-fg;
+    box-shadow: inset 0 -2px 0 rgb(0 0 0 / 0.18);
+  }
+  .btn-primary:not(:disabled):hover {
+    box-shadow: inset 0 -2px 0 rgb(0 0 0 / 0.18), 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
   }
   .btn-secondary {
-    @apply border-border bg-surface text-text hover:bg-surface-2;
+    @apply border-border bg-surface text-text hover:border-muted/50 hover:bg-surface-2;
   }
   .btn-ghost {
     @apply text-muted hover:bg-surface-2 hover:text-text;
@@ -172,12 +322,24 @@ body {
   .nav-link {
     @apply relative flex h-9 items-center gap-3 rounded-md px-3 text-sm font-medium text-muted transition-colors hover:bg-surface-2 hover:text-text;
   }
+  /* no hover, um pedaço de película entra pela esquerda; na tela ativa ele fica */
+  .nav-link::before {
+    content: "";
+    @apply absolute bottom-2 left-0 top-2 w-[3px] rounded-full bg-accent;
+    transform: scaleY(0);
+    opacity: 0;
+    transition: transform 160ms ease, opacity 160ms ease;
+  }
+  .nav-link:hover::before {
+    transform: scaleY(0.5);
+    opacity: 0.5;
+  }
   .nav-link.router-link-active {
     @apply bg-surface-2 text-text;
   }
   .nav-link.router-link-active::before {
-    content: "";
-    @apply absolute bottom-2 left-0 top-2 w-[3px] rounded-full bg-accent;
+    transform: scaleY(1);
+    opacity: 1;
   }
   .nav-link.router-link-active svg {
     color: var(--accent);
