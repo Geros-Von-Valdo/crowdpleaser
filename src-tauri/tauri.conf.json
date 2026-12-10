@@ -21,7 +21,22 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self'",
+        "style-src": "'self' 'unsafe-inline'",
+        "img-src": "'self' data: blob: https://*.media-amazon.com https://*.media-imdb.com https://*.imdb.com https://*.ltrbxd.com",
+        "font-src": "'self' data:",
+        "connect-src": "ipc: http://ipc.localhost https://ipc.localhost"
+      },
+      "devCsp": {
+        "default-src": "'self'",
+        "script-src": "'self'",
+        "style-src": "'self' 'unsafe-inline'",
+        "img-src": "'self' data: blob: https://*.media-amazon.com https://*.media-imdb.com https://*.imdb.com https://*.ltrbxd.com",
+        "font-src": "'self' data:",
+        "connect-src": "ipc: http://ipc.localhost https://ipc.localhost ws://localhost:1420 http://localhost:1420"
+      }
     }
   },
   "bundle": {

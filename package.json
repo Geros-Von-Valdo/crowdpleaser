@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
+    "check:i18n": "node tools/check_i18n.mjs",
     "tauri": "tauri"
   },
   "dependencies": {
