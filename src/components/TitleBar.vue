@@ -28,7 +28,7 @@ onUnmounted(() => stop?.());
     </button>
     <div class="pointer-events-none flex items-center gap-2 pl-3 md:pl-3.5" data-tauri-drag-region>
       <BrandMark :size="20" />
-      <span class="font-display text-[15px] font-extrabold tracking-tight">{{ APP_NAME }}</span>
+      <span class="font-display text-[15px] font-bold tracking-normal">{{ APP_NAME }}</span>
     </div>
     <div class="flex-1" data-tauri-drag-region />
     <button class="flex w-11 items-center justify-center text-muted transition-colors hover:bg-surface-2 hover:text-text" :aria-label="$t('window.minimize')" @click="win.minimize()">

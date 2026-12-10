@@ -54,13 +54,18 @@ onMounted(async () => {
 });
 watch(() => route.path, () => (menuOpen.value = false));
 
-// Troca de tela como película: a ordem das rotas (meta.order, igual à da barra lateral) dá a direção.
-const routeDir = ref<"reel-down" | "reel-up">("reel-down");
+// Troca de tela como rolo de filme: descer no menu puxa a película para cima, subir puxa para baixo.
+const NAV_ORDER = ["/perfis", "/analise", "/grupo", "/roleta"];
+const reelDir = ref<"reel-next" | "reel-prev">("reel-next");
+const reeling = ref(false);
 const mainEl = ref<HTMLElement | null>(null);
 watch(
-  () => route.meta.order as number | undefined,
+  () => route.path,
   (to, from) => {
-    routeDir.value = to !== undefined && from !== undefined && to < from ? "reel-up" : "reel-down";
+    const i = NAV_ORDER.indexOf(to);
+    const j = NAV_ORDER.indexOf(from);
+    reelDir.value = i >= 0 && j >= 0 && i < j ? "reel-prev" : "reel-next";
+    mainEl.value?.scrollTo({ top: 0 });
   },
 );
 
@@ -80,19 +85,23 @@ const analyses = [
       <button class="btn btn-ghost btn-sm !px-2" :aria-label="$t('sidebar.openMenu')" @click="menuOpen = true">
         <Icon name="menu" :size="20" />
       </button>
-      <span class="font-display text-lg font-extrabold tracking-tight">{{ APP_NAME }}</span>
+      <span class="font-display text-lg font-bold tracking-normal">{{ APP_NAME }}</span>
     </div>
 
     <div v-if="menuOpen" class="fixed bottom-0 left-0 right-0 top-[var(--tb)] z-30 bg-black/50 md:hidden" @click="menuOpen = false" />
 
     <aside
-      class="fixed bottom-0 left-0 top-[var(--tb)] z-40 flex w-72 max-w-[85vw] -translate-x-full flex-col border-r border-border bg-surface pr-2 transition-transform duration-200 md:relative md:w-56 md:translate-x-0 lg:w-64 xl:w-72"
+      class="fixed bottom-0 left-0 top-[var(--tb)] z-40 flex w-72 max-w-[85vw] -translate-x-full flex-col border-r border-border bg-surface pr-2.5 transition-transform duration-200 md:relative md:inset-auto md:w-56 md:translate-x-0 lg:w-64 xl:w-72"
       :class="{ 'translate-x-0': menuOpen }"
     >
-      <!-- borda de película -->
-      <span class="film-edge pointer-events-none absolute inset-y-0 right-0 w-2" aria-hidden="true" />
+      <!-- borda de película 35mm (corre junto quando troca de tela) -->
+      <span
+        class="film-edge pointer-events-none absolute inset-y-0 right-0 w-2.5"
+        :class="reeling ? (reelDir === 'reel-prev' ? 'film-roll-prev' : 'film-roll-next') : ''"
+        aria-hidden="true"
+      />
       <div class="flex h-14 shrink-0 items-center justify-between px-4" :class="{ 'md:hidden': ui.customTitlebar }">
-        <span class="font-display flex items-center gap-2 text-xl font-extrabold tracking-tight">
+        <span class="font-display flex items-center gap-2 text-xl font-bold tracking-normal">
           <BrandMark :size="28" />
           {{ APP_NAME }}
         </span>
@@ -198,11 +207,22 @@ const analyses = [
     <SettingsModal />
     <SuggestionsModal :open="ui.suggestOpen" @close="ui.suggestOpen = false" />
 
-    <main ref="mainEl" class="min-h-0 min-w-0 flex-1 overflow-y-auto">
-      <div class="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+    <main ref="mainEl" class="min-h-0 min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+      <!-- quadros sólidos (100% da altura exata do <main> durante a troca): rolam colados como película, sem tremer -->
+      <div class="grid min-h-full w-full grid-cols-[minmax(0,1fr)]" :class="{ 'h-full overflow-hidden': reeling }">
         <RouterView v-slot="{ Component, route: r }">
-          <Transition :name="routeDir" mode="out-in" @before-enter="mainEl?.scrollTo({ top: 0 })">
-            <component :is="Component" :key="r.path" />
+          <Transition
+            :name="reelDir"
+            @before-leave="reeling = true"
+            @after-enter="reeling = false"
+            @enter-cancelled="reeling = false"
+            @leave-cancelled="reeling = false"
+          >
+            <div v-if="Component" :key="r.path" class="reel-frame min-w-0 bg-bg [grid-area:1/1]">
+              <div class="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+                <component :is="Component" />
+              </div>
+            </div>
           </Transition>
         </RouterView>
       </div>

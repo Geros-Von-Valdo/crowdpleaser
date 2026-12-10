@@ -141,33 +141,40 @@ function fallback(e: Event, original: string) {
     <!-- confronto -->
     <div v-else-if="view.current" class="space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="font-display text-2xl font-extrabold tracking-tight">{{ stage }}</div>
+        <div class="font-display text-2xl font-bold tracking-normal">{{ stage }}</div>
         <div class="flex items-center gap-2 text-xs text-muted">
           <span>{{ $t("bracket.keys") }}</span>
           <button class="btn btn-ghost btn-sm" :disabled="!picks.length" @click="undo()"><Icon name="undo" :size="14" />{{ $t("bracket.undo") }}</button>
         </div>
       </div>
       <div class="grid grid-cols-2 gap-3 sm:gap-5">
-        <button
+        <div
           v-for="(f, side) in [view.current.a, view.current.b]"
           :key="f.id + '-' + side"
-          class="group flex cursor-pointer flex-col overflow-hidden rounded-xl border-2 border-border bg-surface text-left transition hover:-translate-y-0.5 hover:border-accent focus-visible:border-accent"
-          @click="vote(side as 0 | 1)"
+          class="group flex flex-col overflow-hidden rounded-xl border-2 border-border bg-surface text-left transition hover:-translate-y-0.5 hover:border-accent has-[:focus-visible]:border-accent"
         >
-          <div class="relative aspect-[2/3] w-full bg-surface-2">
-            <img v-if="f.posterUrl" :src="thumb(f.posterUrl)" alt="" referrerpolicy="no-referrer" class="h-full w-full object-cover" @error="fallback($event, f.posterUrl)" />
-            <div v-else class="flex h-full items-center justify-center text-muted"><Icon name="film" :size="40" /></div>
-            <span class="absolute left-2 top-2 flex h-7 w-7 items-center justify-center rounded-md bg-black/60 text-sm font-semibold text-white">{{ side + 1 }}</span>
-          </div>
-          <div class="space-y-1.5 p-3">
-            <div class="line-clamp-2 font-semibold leading-snug">{{ f.title }} <span class="font-normal text-muted">{{ f.year }}</span></div>
-            <div class="flex flex-wrap items-center gap-2 text-xs text-muted">
-              <span v-if="imdb(f)" class="tabular-nums"><Icon name="star" :size="12" class="inline text-accent" /> {{ imdb(f) }}</span>
-              <span v-if="f.watchlistBy.length" class="flex items-center gap-1"><Icon name="bookmark" :size="12" /><AvatarStack :people="wl(f)" :size="16" /></span>
+          <button
+            type="button"
+            class="flex flex-1 cursor-pointer flex-col text-left focus-visible:outline-none"
+            @click="vote(side as 0 | 1)"
+          >
+            <div class="relative aspect-[2/3] w-full bg-surface-2">
+              <img v-if="f.posterUrl" :src="thumb(f.posterUrl)" alt="" referrerpolicy="no-referrer" class="h-full w-full object-cover" @error="fallback($event, f.posterUrl)" />
+              <div v-else class="flex h-full items-center justify-center text-muted"><Icon name="film" :size="40" /></div>
+              <span class="absolute left-2 top-2 flex h-7 w-7 items-center justify-center rounded-md bg-black/60 text-sm font-semibold text-white">{{ side + 1 }}</span>
             </div>
+            <div class="space-y-1.5 p-3 pb-2">
+              <div class="line-clamp-2 font-semibold leading-snug">{{ f.title }} <span class="font-normal text-muted">{{ f.year }}</span></div>
+              <div class="flex flex-wrap items-center gap-2 text-xs text-muted">
+                <span v-if="imdb(f)" class="tabular-nums"><Icon name="star" :size="12" class="inline text-accent" /> {{ imdb(f) }}</span>
+                <span v-if="f.watchlistBy.length" class="flex items-center gap-1"><Icon name="bookmark" :size="12" /><AvatarStack :people="wl(f)" :size="16" /></span>
+              </div>
+            </div>
+          </button>
+          <div class="px-3 pb-3 pt-0.5">
             <FilmLinks :film="f" />
           </div>
-        </button>
+        </div>
       </div>
     </div>
 
@@ -178,7 +185,7 @@ function fallback(e: Event, original: string) {
         <img v-if="view.champion.posterUrl" :src="thumb(view.champion.posterUrl)" alt="" referrerpolicy="no-referrer" class="aspect-[2/3] w-full object-cover" @error="fallback($event, view.champion.posterUrl)" />
         <div v-else class="flex aspect-[2/3] items-center justify-center bg-surface-2 text-muted"><Icon name="film" :size="40" /></div>
       </div>
-      <div class="font-display text-3xl font-extrabold tracking-tight">{{ view.champion.title }} <span class="text-xl font-semibold text-muted">{{ view.champion.year }}</span></div>
+      <div class="font-display text-3xl font-bold tracking-normal">{{ view.champion.title }} <span class="text-xl font-semibold text-muted">{{ view.champion.year }}</span></div>
       <FilmLinks :film="view.champion" />
       <div class="flex flex-wrap justify-center gap-2 pt-2">
         <button class="btn btn-ghost" @click="undo()"><Icon name="undo" :size="15" />{{ $t("bracket.undo") }}</button>

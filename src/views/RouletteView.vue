@@ -243,7 +243,7 @@ const steps = computed(() => [
             <span
               class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-lg font-semibold tabular-nums"
               :class="r.step === st.n ? 'bg-accent text-accent-fg' : 'bg-surface-2 text-text'"
-              ><span class="font-display text-2xl font-extrabold leading-none">{{ st.n }}</span></span
+              ><span class="font-display text-2xl font-bold leading-none">{{ st.n }}</span></span
             >
             <span class="min-w-0">
               <span class="block text-base font-semibold">{{ $t(st.label) }}</span>
@@ -274,7 +274,7 @@ const steps = computed(() => [
               <div class="flex items-center gap-4">
                 <Avatar :src="winner.avatarUrl" :name="winner.name" :size="56" class="ring-2 ring-accent ring-offset-2 ring-offset-surface" />
                 <div class="min-w-0">
-                  <div class="font-display truncate text-4xl font-extrabold leading-tight tracking-tight">{{ $t("roulette.chooses", { name: winner.name }) }}</div>
+                  <div class="font-display truncate text-4xl font-bold leading-tight tracking-normal">{{ $t("roulette.chooses", { name: winner.name }) }}</div>
                   <div v-if="winner.profileId === null" class="text-xs text-muted">{{ $t("roulette.noLetterboxd") }}</div>
                 </div>
               </div>

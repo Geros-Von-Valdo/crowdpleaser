@@ -1,18 +1,18 @@
 @import "tailwindcss";
 
-/* Fontes embutidas (sem internet; OFL): Bricolage Grotesque nos títulos e destaques,
+/* Fontes embutidas (sem internet; OFL): Oswald nos títulos e destaques,
    Plus Jakarta Sans no resto da interface. Ambas variáveis (um arquivo cobre todos os pesos). */
 @font-face {
-  font-family: "Bricolage Grotesque";
-  font-weight: 200 800;
+  font-family: "Oswald";
+  font-weight: 200 700;
   font-display: swap;
-  src: url("./assets/fonts/bricolage-grotesque-latin-wght-normal.woff2") format("woff2-variations");
+  src: url("./assets/fonts/oswald-latin-wght-normal.woff2") format("woff2");
 }
 @font-face {
   font-family: "Plus Jakarta Sans";
   font-weight: 200 800;
   font-display: swap;
-  src: url("./assets/fonts/plus-jakarta-sans-latin-wght-normal.woff2") format("woff2-variations");
+  src: url("./assets/fonts/plus-jakarta-sans-latin-wght-normal.woff2") format("woff2");
 }
 
 /* ---------------------------------------------------------------------------
@@ -95,7 +95,7 @@
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
   --color-chart-6: var(--chart-6);
-  --font-display: "Bricolage Grotesque", system-ui, sans-serif;
+  --font-display: "Oswald", "Bahnschrift", "Arial Narrow", sans-serif;
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
@@ -124,12 +124,15 @@ body {
 /* ---------------------------------------------------------------------------
    Cinema: claquete, película, letreiro, tooltip e transições.
    --------------------------------------------------------------------------- */
-/* borda de película (furos) na lateral da barra */
+/* borda de película 35mm (furos retangulares arredondados) na lateral da barra */
 .film-edge {
-  background-image: radial-gradient(circle at 50% 50%, var(--bg) 0 2.2px, transparent 2.6px);
-  background-size: 8px 14px;
-  background-repeat: repeat-y;
-  background-color: var(--surface-2);
+  background-color: color-mix(in srgb, var(--border) 75%, var(--surface-2));
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='14' viewBox='0 0 10 14'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M0 0H10V14H0ZM3.4 3.5H6.6Q7.8 3.5 7.8 4.7V9.3Q7.8 10.5 6.6 10.5H3.4Q2.2 10.5 2.2 9.3V4.7Q2.2 3.5 3.4 3.5Z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='14' viewBox='0 0 10 14'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M0 0H10V14H0ZM3.4 3.5H6.6Q7.8 3.5 7.8 4.7V9.3Q7.8 10.5 6.6 10.5H3.4Q2.2 10.5 2.2 9.3V4.7Q2.2 3.5 3.4 3.5Z'/%3E%3C/svg%3E");
+  -webkit-mask-size: 10px 14px;
+  mask-size: 10px 14px;
+  -webkit-mask-repeat: repeat-y;
+  mask-repeat: repeat-y;
 }
 /* moldura de lâmpadas do letreiro (resultado da roleta) */
 .marquee {
@@ -211,20 +214,36 @@ body {
   transform: translateY(0);
 }
 
-/* Troca de tela como película avançando: descer no menu = a tela sobe; subir = desce.
-   Saída rápida e entrada fluida (curta de propósito: app desktop não pode parecer lento). */
-.reel-down-leave-active,
-.reel-up-leave-active {
-  transition: transform 110ms ease-in, opacity 110ms ease-in;
+/* Troca de tela como rolo de filme 35mm: dois quadros sólidos (100% da altura exata do <main>)
+   rolam colados na vertical sem transparência nem sobreposição, em sincronia com a .film-edge. */
+.reel-next-enter-active,
+.reel-next-leave-active,
+.reel-prev-enter-active,
+.reel-prev-leave-active {
+  height: 100%;
+  overflow: hidden;
+  will-change: transform;
+  transition: transform 340ms cubic-bezier(0.32, 0.72, 0, 1);
 }
-.reel-down-enter-active,
-.reel-up-enter-active {
-  transition: transform 170ms cubic-bezier(0.22, 1, 0.36, 1), opacity 170ms cubic-bezier(0.22, 1, 0.36, 1);
+.reel-next-leave-active,
+.reel-prev-leave-active {
+  pointer-events: none;
 }
-.reel-down-leave-to { transform: translateY(-18px); opacity: 0; }
-.reel-down-enter-from { transform: translateY(22px); opacity: 0; }
-.reel-up-leave-to { transform: translateY(18px); opacity: 0; }
-.reel-up-enter-from { transform: translateY(-22px); opacity: 0; }
+.reel-next-enter-from { transform: translate3d(0, 100%, 0); }
+.reel-next-leave-to { transform: translate3d(0, -100%, 0); }
+.reel-prev-enter-from { transform: translate3d(0, -100%, 0); }
+.reel-prev-leave-to { transform: translate3d(0, 100%, 0); }
+/* 224px = 16 × 14px (múltiplo exato do furo): roda colado na mesma curva e para sem "pulo" */
+.film-roll-next {
+  animation: film-roll 340ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+.film-roll-prev {
+  animation: film-roll 340ms cubic-bezier(0.32, 0.72, 0, 1) reverse both;
+}
+@keyframes film-roll {
+  from { -webkit-mask-position: 0 0; mask-position: 0 0; }
+  to { -webkit-mask-position: 0 -224px; mask-position: 0 -224px; }
+}
 
 /* Passos da roleta: avançar desliza para a esquerda, voltar para a direita (cruzando, sem pulo). */
 .step-next-enter-active,
