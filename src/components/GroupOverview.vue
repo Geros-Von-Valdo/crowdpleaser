@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import type { Comparison } from "../types";
-import type { ProfileSummary } from "../stores/profiles";
+import { fmtPct, fmtStars, mean } from "../lib/format";
+import { displayName as nameOf } from "../lib/profile";
+import type { Comparison, ProfileSummary } from "../types";
 import Avatar from "./Avatar.vue";
 import DualBars from "./DualBars.vue";
 import FilmLinks from "./FilmLinks.vue";
+import InfoTip from "./InfoTip.vue";
 import Panel from "./Panel.vue";
 import StatCard from "./StatCard.vue";
 
@@ -18,17 +20,11 @@ const n = computed(() => props.cmp.profiles.length);
 const isPair = computed(() => n.value === 2);
 const pair = computed(() => props.cmp.pairs[0] ?? null);
 
-const nameOf = (p: ProfileSummary) => p.displayName ?? p.username;
 // mesma ordem de cmp.profiles, que é a ordem de `shares` em groupGenres
 const ordered = computed(() =>
   props.cmp.profiles.map((r) => props.people.find((p) => p.id === r.id)).filter((p): p is ProfileSummary => !!p),
 );
 
-function mean(xs: (number | null)[]): number | null {
-  const v = xs.filter((x): x is number => x !== null);
-  return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
-}
-const pct = (x: number | null) => (x === null ? "—" : Math.round(x * 100) + "%");
 
 const stats = computed(() => {
   const ps = props.cmp.pairs;
@@ -46,22 +42,23 @@ const onlyFirst = computed(() => (ordered.value[0] && pair.value ? ordered.value
 const onlySecond = computed(() => (ordered.value[1] && pair.value ? ordered.value[1].watchedCount - pair.value.sharedWatched : 0));
 
 const genres = computed(() => props.cmp.groupGenres.slice(0, 8));
+const avatarByName = (name: string) => props.people.find((p) => nameOf(p) === name)?.avatarUrl ?? null;
 const dualRows = computed(() => genres.value.map((g) => ({ name: g.name, a: (g.shares[0] ?? 0) * 100, b: (g.shares[1] ?? 0) * 100 })));
+const ratingLists = computed(() => [
+  { title: "group.disagree", hint: "group.disagreeHint", empty: "group.noDisagree", items: props.cmp.disagreements },
+  { title: "group.agree", hint: "group.agreeHint", empty: "group.noAgree", items: props.cmp.agreements },
+]);
 const matrixMax = computed(() => Math.max(0.01, ...genres.value.flatMap((g) => g.shares)));
 </script>
 
 <template>
   <div class="space-y-4">
-    <div class="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(11rem,1fr))]">
+    <div class="kpi-grid">
       <StatCard :label="isPair ? $t('group.sum.common') : $t('group.sum.commonAll')" :value="stats.common" />
-      <StatCard :label="$t('group.sum.overlap')" :value="pct(stats.overlap)" :hint="isPair ? $t('group.sum.overlapPair') : $t('group.sum.overlapAvg')" />
-      <StatCard :label="$t('group.sum.genre')" :value="pct(stats.genre)" :hint="isPair ? $t('group.sum.genreHint') : $t('group.sum.genreAvg')" />
+      <StatCard :label="$t('group.sum.overlap')" :value="fmtPct(stats.overlap)" :info="isPair ? $t('group.sum.overlapPair') : $t('group.sum.overlapAvg')" />
+      <StatCard :label="$t('group.sum.genre')" :value="fmtPct(stats.genre)" :info="isPair ? $t('group.sum.genreHint') : $t('group.sum.genreAvg')" />
       <StatCard :label="isPair ? $t('group.sum.wl') : $t('group.sum.wlAll')" :value="stats.watchlist" />
-      <StatCard
-        :label="$t('group.sum.rd')"
-        :value="stats.ratingDiff === null ? '—' : stats.ratingDiff.toFixed(2) + '★'"
-        :hint="isPair ? $t('group.sum.rdHint') : $t('group.sum.rdAvg')"
-      />
+      <StatCard :label="$t('group.sum.rd')" :value="fmtStars(stats.ratingDiff)" :info="isPair ? $t('group.sum.rdHint') : $t('group.sum.rdAvg')" />
     </div>
 
     <!-- dupla: só um / os dois / só o outro -->
@@ -95,8 +92,8 @@ const matrixMax = computed(() => Math.max(0.01, ...genres.value.flatMap((g) => g
       </ul>
     </Panel>
 
-    <div class="grid gap-4 xl:grid-cols-2">
-      <Panel :title="$t('group.sum.genres')" :description="$t('group.sum.genresDesc')">
+    <Panel :title="$t('group.sum.genres')">
+        <template #actions><InfoTip :text="$t('group.sum.genresDesc')" /></template>
         <p v-if="!genres.length" class="help">{{ $t("group.needDetails") }}</p>
         <DualBars v-else-if="isPair && ordered.length === 2" :rows="dualRows" :a-label="nameOf(ordered[0])" :b-label="nameOf(ordered[1])" />
         <!-- grupo: matriz gênero × pessoa, o tom indica a participação -->
@@ -125,17 +122,25 @@ const matrixMax = computed(() => Math.max(0.01, ...genres.value.flatMap((g) => g
         </div>
       </Panel>
 
-      <Panel :title="$t('group.disagree')">
-        <ul v-if="cmp.disagreements.length" class="divide-y divide-border">
-          <li v-for="d in cmp.disagreements" :key="d.film.id" class="py-2.5 text-sm first:pt-0">
+    <!-- notas: onde o grupo diverge e onde concorda -->
+    <div class="grid gap-4 xl:grid-cols-2">
+      <Panel v-for="l in ratingLists" :key="l.title" :title="$t(l.title)">
+        <template #actions><InfoTip :text="$t(l.hint)" /></template>
+        <ul v-if="l.items.length" class="divide-y divide-border">
+          <li v-for="d in l.items" :key="d.film.id" class="py-2.5 text-sm first:pt-0">
             <div class="flex items-center justify-between gap-3">
               <span class="min-w-0 truncate font-medium">{{ d.film.title }} <span class="font-normal text-muted">{{ d.film.year }}</span></span>
               <FilmLinks :film="d.film" />
             </div>
-            <div class="mt-0.5 text-xs text-muted">{{ d.ratings.map((r) => `${r.name}: ${r.rating}★`).join(" · ") }}</div>
+            <div class="mt-1.5 flex flex-wrap gap-1.5">
+              <span v-for="r in d.ratings" :key="r.name" class="chip h-6 pl-0.5" :title="r.name">
+                <Avatar :src="avatarByName(r.name)" :name="r.name" :size="18" />
+                <span class="tabular-nums">{{ r.rating }}★</span>
+              </span>
+            </div>
           </li>
         </ul>
-        <p v-else class="help">{{ $t("group.noDisagree") }}</p>
+        <p v-else class="help">{{ $t(l.empty) }}</p>
       </Panel>
     </div>
   </div>

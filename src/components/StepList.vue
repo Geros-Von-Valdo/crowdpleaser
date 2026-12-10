@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { StepView } from "../format";
+import type { StepView } from "../lib/format";
 import Icon from "./Icon.vue";
 import ProgressBar from "./ProgressBar.vue";
 

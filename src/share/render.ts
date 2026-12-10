@@ -1,4 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
+import { api } from "../api";
+import { posterAtWidth } from "../lib/posters";
 
 /** Imagem para compartilhar: desenhada direto no canvas, sem bibliotecas. */
 export type ShareFormat = "square" | "story" | "wide";
@@ -50,11 +51,11 @@ function decode(src: string): Promise<HTMLImageElement | null> {
 export function loadImage(url: string): Promise<HTMLImageElement | null> {
   let p = cache.get(url);
   if (!p) {
-    const big = url.replace(/\._V1_.*\.jpg$/i, "._V1_UX420_.jpg"); // só pôsteres do IMDb mudam
+    const big = posterAtWidth(url, 420); // só pôsteres do IMDb mudam
     p = (async () => {
       for (const u of big === url ? [url] : [big, url]) {
         try {
-          const img = await decode(await invoke<string>("fetch_image", { url: u }));
+          const img = await decode(await api.fetchImage(u));
           if (img) return img;
         } catch {
           /* tenta o próximo */
@@ -393,5 +394,5 @@ export async function renderShare(input: ShareInput, format: ShareFormat, canvas
 }
 
 export function fileName(people: SharePerson[], format: ShareFormat): string {
-  return `letterbox-group-hug-${people.slice(0, 3).map((p) => p.name).join("-")}-${format}`;
+  return `crowdpleaser-${people.slice(0, 3).map((p) => p.name).join("-")}-${format}`;
 }

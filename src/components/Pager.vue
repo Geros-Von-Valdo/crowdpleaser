@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import Icon from "./Icon.vue";
-import { PAGE_SIZES } from "../paging";
+import { PAGE_SIZES } from "../composables/usePaging";
 
 const props = defineProps<{ total: number; page: number; pages: number; pageSize: number }>();
 const emit = defineEmits<{ "update:page": [number]; "update:pageSize": [number] }>();

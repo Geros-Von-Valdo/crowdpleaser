@@ -2,6 +2,7 @@ import { createI18n } from "vue-i18n";
 import ptBR from "./pt-BR";
 import en from "./en";
 import fr from "./fr";
+import { readLocal, STORAGE_KEYS, writeLocal } from "../lib/storage";
 
 export const LOCALES = [
   { code: "pt-BR", label: "Português (Brasil)" },
@@ -10,15 +11,9 @@ export const LOCALES = [
 ] as const;
 export type LocaleCode = (typeof LOCALES)[number]["code"];
 
-const KEY = "letterbox.locale";
-
 function initial(): LocaleCode {
-  try {
-    const saved = localStorage.getItem(KEY);
-    if (saved && LOCALES.some((l) => l.code === saved)) return saved as LocaleCode;
-  } catch {
-    /* sem storage */
-  }
+  const saved = readLocal(STORAGE_KEYS.locale);
+  if (saved && LOCALES.some((l) => l.code === saved)) return saved as LocaleCode;
   const nav = (navigator.language || "en").toLowerCase();
   if (nav.startsWith("pt")) return "pt-BR";
   if (nav.startsWith("fr")) return "fr";
@@ -35,11 +30,7 @@ export const i18n = createI18n({
 export function setLocale(code: LocaleCode) {
   i18n.global.locale.value = code;
   document.documentElement.lang = code;
-  try {
-    localStorage.setItem(KEY, code);
-  } catch {
-    /* ignore */
-  }
+  writeLocal(STORAGE_KEYS.locale, code);
 }
 
 document.documentElement.lang = i18n.global.locale.value;

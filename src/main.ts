@@ -3,7 +3,7 @@ import { createPinia } from "pinia";
 import App from "./App.vue";
 import router from "./router";
 import { i18n } from "./i18n";
-import { initTheme } from "./theme";
+import { initTheme } from "./lib/theme";
 import "./style.css";
 
 initTheme();

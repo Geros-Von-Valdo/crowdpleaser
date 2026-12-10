@@ -1,6 +1,5 @@
 import { computed, ref, watch, type Ref } from "vue";
-import { invoke } from "@tauri-apps/api/core";
-import type { Suggestion } from "./types";
+import type { Suggestion } from "../types";
 
 /** Quantos candidatos pedir ao backend (a pontuação é barata; pôsteres só vêm para o que aparece). */
 export const POOL = 200;
@@ -36,20 +35,4 @@ export function useGenreBoard(pool: Ref<readonly Suggestion[]>) {
   });
 
   return { genre, options, list };
-}
-
-/**
- * Busca o pôster só dos filmes visíveis (uma chamada nova cancela a anterior no backend, então
- * trocar de página ou de gênero prioriza o que está na tela).
- */
-export function useLazyPosters(visible: Ref<readonly Suggestion[]>, onError?: (e: string | null) => void) {
-  watch(
-    visible,
-    (films) => {
-      const ids = films.filter((f) => !f.posterUrl && f.hasDetails).map((f) => f.id);
-      onError?.(null);
-      if (ids.length) invoke("fetch_posters", { ids }).catch((e) => onError?.(String(e)));
-    },
-    { immediate: true },
-  );
 }

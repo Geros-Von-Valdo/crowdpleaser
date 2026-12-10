@@ -1,19 +1,17 @@
+import { readLocal, STORAGE_KEYS, writeLocal } from "./storage";
+
 export type ThemeChoice = "system" | "light" | "dark";
-const KEY = "letterbox.theme";
+
+const darkQuery = () => window.matchMedia("(prefers-color-scheme: dark)");
 
 export function getTheme(): ThemeChoice {
-  try {
-    const v = localStorage.getItem(KEY);
-    if (v === "light" || v === "dark" || v === "system") return v;
-  } catch {
-    /* sem storage */
-  }
-  return "system";
+  const v = readLocal(STORAGE_KEYS.theme);
+  return v === "light" || v === "dark" || v === "system" ? v : "system";
 }
 
 function resolved(choice: ThemeChoice): "light" | "dark" {
   if (choice !== "system") return choice;
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  return darkQuery().matches ? "dark" : "light";
 }
 
 export function applyTheme(choice: ThemeChoice = getTheme()) {
@@ -21,17 +19,13 @@ export function applyTheme(choice: ThemeChoice = getTheme()) {
 }
 
 export function setTheme(choice: ThemeChoice) {
-  try {
-    localStorage.setItem(KEY, choice);
-  } catch {
-    /* ignore */
-  }
+  writeLocal(STORAGE_KEYS.theme, choice);
   applyTheme(choice);
 }
 
 export function initTheme() {
   applyTheme();
-  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+  darkQuery().addEventListener("change", () => {
     if (getTheme() === "system") applyTheme("system");
   });
 }

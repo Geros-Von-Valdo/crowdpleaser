@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import CheckPanel from "../components/CheckPanel.vue";
 import { computed, onMounted, ref, watch } from "vue";
-import { invoke } from "@tauri-apps/api/core";
-import type { Comparison } from "../types";
+import { useI18n } from "vue-i18n";
+import { api } from "../api";
+import { shortDate } from "../lib/time";
 import { syncSteps, useProfilesStore } from "../stores/profiles";
-import { useEnrichStore } from "../stores/enrich";
+import { usePostersStore } from "../stores/posters";
 import { useImdbStore } from "../stores/imdb";
 import { useUiStore } from "../stores/ui";
 import AddProfileModal from "../components/AddProfileModal.vue";
@@ -13,19 +15,17 @@ import Icon from "../components/Icon.vue";
 import PageHeader from "../components/PageHeader.vue";
 import ProfileCard from "../components/ProfileCard.vue";
 import ProgressBar from "../components/ProgressBar.vue";
-import SuggestionsModal from "../components/SuggestionsModal.vue";
 
 const store = useProfilesStore();
-const enrich = useEnrichStore();
+const posters = usePostersStore();
 const imdb = useImdbStore();
 const ui = useUiStore();
 
 const addOpen = ref(false);
-const suggestOpen = ref(false);
 
 onMounted(() => {
   store.init();
-  enrich.init();
+  posters.init();
   imdb.init();
 });
 
@@ -36,47 +36,85 @@ const incoming = computed(() =>
     .map(([name, p]) => ({ name, ...syncSteps(p) })),
 );
 
+// fila de download só de perfis novos: os que já estão na lista mostram "na fila" no próprio card
+const queuedNew = computed(() => store.queue.filter((name) => !store.profiles.some((p) => p.username === name)));
+
 // match de cada perfil com o perfil principal (métrica principal do aplicativo)
 const matches = ref<Record<number, number>>({});
+let latest = 0; // só a resposta mais recente atualiza a tela
 watch(
   () => [store.profiles.map((p) => p.id + ":" + p.watchedCount + ":" + p.watchlistCount).join(","), store.mainId],
   async () => {
+    const mine = ++latest;
     const main = store.mainId;
     if (main === null || store.profiles.length < 2) {
       matches.value = {};
       return;
     }
+    let m: Record<number, number> = {};
     try {
-      const c = await invoke<Comparison>("compare_profiles", { ids: [main, ...store.profiles.map((p) => p.id).filter((id) => id !== main)] });
-      const m: Record<number, number> = {};
+      const c = await api.compareProfiles([main, ...store.profiles.map((p) => p.id).filter((id) => id !== main)]);
       for (const p of c.pairs) {
         if (p.a === main) m[p.b] = p.matchPct;
         else if (p.b === main) m[p.a] = p.matchPct;
       }
-      matches.value = m;
     } catch {
-      matches.value = {};
+      m = {};
     }
+    if (mine === latest) matches.value = m;
   },
   { immediate: true },
 );
-const busy = computed(() => imdb.running || enrich.running);
+const busy = computed(() => imdb.running || posters.running);
+
+// resumo dinâmico no lugar de um texto fixo: quantos perfis e quando foi o último download
+const { t } = useI18n();
+const summary = computed(() => {
+  const n = store.profiles.length;
+  if (!n) return "";
+  const last = store.profiles.map((p) => p.lastSyncedAt ?? "").sort().pop();
+  const parts = [t("profiles.count", { n }, n)];
+  if (last) parts.push(t("profiles.lastDownload", { when: shortDate(last) }));
+  return parts.join(" · ");
+});
 </script>
 
 <template>
   <section>
-    <PageHeader :title="$t('profiles.title')" :description="$t('profiles.description')">
+    <PageHeader :title="$t('profiles.title')" :description="summary">
+      <button
+        v-if="store.profiles.length"
+        class="btn btn-secondary"
+        :disabled="store.checkingAll"
+        :title="$t('status.checkAllHint')"
+        :aria-label="$t('status.checkAllHint')"
+        @click="store.checkAll()"
+      >
+        <Icon name="scan" :size="16" :class="store.checkingAll ? 'animate-pulse' : ''" />
+      </button>
+      <button
+        v-if="store.profiles.length"
+        class="btn btn-secondary"
+        :disabled="store.busy"
+        :title="$t('profiles.syncAllHint')"
+        @click="store.syncAll()"
+      >
+        <Icon name="refresh" :size="16" :class="store.busy ? 'animate-spin' : ''" />
+        {{ store.busy ? $t("profiles.syncingAll", { n: store.queue.length + Object.keys(store.syncing).length }) : $t("profiles.syncAll") }}
+      </button>
       <button class="btn btn-secondary" @click="ui.dataOpen = true">
         <Icon name="database" :size="16" />{{ $t("profiles.data") }}
         <span v-if="busy" class="h-2 w-2 animate-pulse rounded-full bg-accent" aria-hidden="true" />
       </button>
-      <button class="btn btn-secondary" :disabled="!store.main" @click="suggestOpen = true">
+      <button class="btn btn-secondary" :disabled="!store.main" @click="ui.suggestOpen = true">
         <Icon name="users" :size="16" />{{ $t("profiles.suggestions") }}
+        <span v-if="store.queue.length" class="badge badge-accent tabular-nums">{{ store.queue.length }}</span>
       </button>
       <button class="btn btn-primary" @click="addOpen = true"><Icon name="plus" :size="16" />{{ $t("profiles.add") }}</button>
     </PageHeader>
 
     <div class="space-y-3">
+      <CheckPanel />
       <ProfileCard v-if="store.main" :profile="store.main" main />
       <template v-if="store.others.length">
         <h2 class="section-title pt-3">{{ $t("profiles.others") }}</h2>
@@ -96,8 +134,21 @@ const busy = computed(() => imdb.running || enrich.running);
         <ProgressBar :value="i.pct" :label="i.name" />
       </div>
 
+      <!-- perfis na fila de download (ainda não começaram) -->
+      <div v-for="name in queuedNew" :key="'q:' + name" class="card flex items-center gap-3 p-4">
+        <Avatar :name="name" :size="36" />
+        <div class="min-w-0 flex-1">
+          <div class="truncate font-medium">{{ name }}</div>
+          <div class="truncate text-xs text-muted">{{ $t("suggest.position", { n: store.queue.indexOf(name) + 1 }) }}</div>
+        </div>
+        <button class="btn btn-ghost btn-sm" @click="ui.suggestOpen = true">{{ $t("profiles.suggestions") }}</button>
+        <button class="btn btn-ghost btn-sm !px-2" :title="$t('suggest.unqueue')" :aria-label="$t('suggest.unqueue')" @click="store.dequeue(name)">
+          <Icon name="x" :size="15" />
+        </button>
+      </div>
+
       <EmptyState
-        v-if="!store.profiles.length && !incoming.length"
+        v-if="!store.profiles.length && !incoming.length && !queuedNew.length"
         icon="users"
         :title="$t('profiles.empty')"
         :text="$t('profiles.emptyText')"
@@ -107,6 +158,5 @@ const busy = computed(() => imdb.running || enrich.running);
     </div>
 
     <AddProfileModal :open="addOpen" @close="addOpen = false" />
-    <SuggestionsModal :open="suggestOpen" @close="suggestOpen = false" />
   </section>
 </template>

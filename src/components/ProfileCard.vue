@@ -1,26 +1,21 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { useI18n } from "vue-i18n";
-import { syncSteps, useProfilesStore, type ProfileSummary } from "../stores/profiles";
+import { displayName } from "../lib/profile";
+import { syncSteps, useProfilesStore } from "../stores/profiles";
+import type { ProfileSummary } from "../types";
 import Avatar from "./Avatar.vue";
 import Icon from "./Icon.vue";
+import ProfileStatus from "./ProfileStatus.vue";
 import ProgressBar from "./ProgressBar.vue";
 
 const props = defineProps<{ profile: ProfileSummary; main?: boolean; match?: number | null }>();
-const { t, locale } = useI18n();
 const store = useProfilesStore();
 
-const name = computed(() => props.profile.displayName ?? props.profile.username);
+const name = computed(() => displayName(props.profile));
 const sync = computed(() => store.syncing[props.profile.username]);
 const detail = computed(() => (sync.value ? syncSteps(sync.value) : null));
+const checking = computed(() => store.checking.has(props.profile.id));
 const confirming = ref(false);
-
-const when = computed(() => {
-  if (!props.profile.lastSyncedAt) return t("profiles.never");
-  // SQLite devolve "YYYY-MM-DD HH:MM:SS" em UTC
-  const d = new Date(props.profile.lastSyncedAt.replace(" ", "T") + "Z");
-  return t("profiles.syncedAt", { date: d.toLocaleString(locale.value, { dateStyle: "medium", timeStyle: "short" }) });
-});
 </script>
 
 <template>
@@ -35,10 +30,12 @@ const when = computed(() => {
       <div class="min-w-0 flex-1 basis-48">
         <div class="flex flex-wrap items-center gap-2">
           <h3 class="truncate font-semibold tracking-tight" :class="main ? 'text-xl' : 'text-base'">{{ name }}</h3>
-          <span v-if="main" class="badge badge-accent"><Icon name="star" :size="12" />{{ $t("profiles.mainBadge") }}</span>
+          <span v-if="main" class="badge badge-accent" :title="$t('profiles.mainHint')"><Icon name="star" :size="12" />{{ $t("profiles.mainBadge") }}</span>
         </div>
-        <p class="text-xs text-muted">@{{ profile.username }} · {{ when }}</p>
-        <p v-if="main" class="help mt-1 text-xs">{{ $t("profiles.mainHint") }}</p>
+        <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
+          <span>@{{ profile.username }}</span>
+          <ProfileStatus v-if="!sync" :profile="profile" :checking="checking" />
+        </div>
       </div>
 
       <dl class="flex gap-6 text-sm" :class="main ? '' : 'sm:gap-5'">
@@ -58,8 +55,22 @@ const when = computed(() => {
 
       <div class="flex items-center gap-1.5">
         <template v-if="!confirming">
-          <button class="btn btn-secondary btn-sm" :disabled="!!sync" @click="store.resync(profile)">
+          <button
+            class="btn btn-secondary btn-sm"
+            :disabled="!!sync"
+            :title="$t('profiles.resyncHint')"
+            @click="store.resync(profile, $event.shiftKey)"
+          >
             <Icon name="refresh" :size="15" />{{ $t("profiles.resync") }}
+          </button>
+          <button
+            class="btn btn-ghost btn-sm !px-2"
+            :title="$t('status.check')"
+            :aria-label="$t('status.check')"
+            :disabled="!!sync || checking"
+            @click="store.check(profile)"
+          >
+            <Icon name="scan" :size="16" />
           </button>
           <button
             v-if="!main"

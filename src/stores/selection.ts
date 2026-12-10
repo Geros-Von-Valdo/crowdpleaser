@@ -1,16 +1,11 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
+import { readLocalJson, removeLocal, STORAGE_KEYS, writeLocal } from "../lib/storage";
 import { useProfilesStore } from "./profiles";
 
-const KEY = "letterbox.inactiveProfiles";
-
 function load(): number[] {
-  try {
-    const v = JSON.parse(localStorage.getItem(KEY) ?? "[]");
-    return Array.isArray(v) ? v.filter((x) => typeof x === "number") : [];
-  } catch {
-    return [];
-  }
+  const v = readLocalJson<unknown>(STORAGE_KEYS.inactiveProfiles, []);
+  return Array.isArray(v) ? v.filter((x): x is number => typeof x === "number") : [];
 }
 
 /** Quais perfis estão "ativos" (usados em Análise e Grupo). Guardamos os DESativados: perfis novos entram ativos. */
@@ -22,11 +17,7 @@ export const useSelectionStore = defineStore("selection", () => {
   const activeIds = computed(() => activeProfiles.value.map((p) => p.id));
 
   function persist() {
-    try {
-      localStorage.setItem(KEY, JSON.stringify(inactive.value));
-    } catch {
-      /* sem storage: só não lembra */
-    }
+    writeLocal(STORAGE_KEYS.inactiveProfiles, JSON.stringify(inactive.value));
   }
 
   const isActive = (id: number) => !inactive.value.includes(id);
@@ -44,5 +35,11 @@ export const useSelectionStore = defineStore("selection", () => {
     persist();
   }
 
-  return { inactive, activeProfiles, activeIds, isActive, toggle, all, none };
+  /** Esquece a seleção (depois de "apagar tudo"). */
+  function reset() {
+    inactive.value = [];
+    removeLocal(STORAGE_KEYS.inactiveProfiles);
+  }
+
+  return { inactive, activeProfiles, activeIds, isActive, toggle, all, none, reset };
 });

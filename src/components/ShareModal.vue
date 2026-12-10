@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
-import { invoke } from "@tauri-apps/api/core";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useI18n } from "vue-i18n";
+import { api, errorText } from "../api";
 import type { Suggestion } from "../types";
 import { COUNTS, fileName, renderShare, type SharePerson, type ShareFormat, type ShareInput } from "../share/render";
 import Icon from "./Icon.vue";
@@ -55,7 +56,7 @@ async function draw() {
   try {
     await renderShare(input.value, format.value, canvas.value);
   } catch (e) {
-    if (mine === token) status.value = { kind: "error", text: t("share.failed", { error: String(e) }) };
+    if (mine === token) status.value = { kind: "error", text: t("share.failed", { error: errorText(e) }) };
   } finally {
     if (mine === token) busy.value = false;
   }
@@ -76,10 +77,10 @@ watch([format, count, input], () => {
 async function save() {
   if (!canvas.value) return;
   try {
-    const path = await invoke<string>("save_image", { name: fileName(props.people, format.value), data: canvas.value.toDataURL("image/png") });
+    const path = await api.saveImage(fileName(props.people, format.value), canvas.value.toDataURL("image/png"));
     status.value = { kind: "ok", text: t("share.saved", { path }), path };
   } catch (e) {
-    status.value = { kind: "error", text: t("share.failed", { error: String(e) }) };
+    status.value = { kind: "error", text: t("share.failed", { error: errorText(e) }) };
   }
 }
 async function copy() {
@@ -89,13 +90,12 @@ async function copy() {
     await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
     status.value = { kind: "ok", text: t("share.copied") };
   } catch (e) {
-    status.value = { kind: "error", text: t("share.failed", { error: String(e) }) };
+    status.value = { kind: "error", text: t("share.failed", { error: errorText(e) }) };
   }
 }
 async function reveal() {
   if (!status.value?.path) return;
   try {
-    const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
     await revealItemInDir(status.value.path);
   } catch {
     /* sem permissão ou fora do Tauri: o caminho continua visível */

@@ -1,14 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { t } from "./i18n";
+import { i18n, t } from "./i18n";
 import { RouterLink, RouterView, useRoute } from "vue-router";
-import { useProfilesStore } from "./stores/profiles";
+import { syncSteps, useProfilesStore } from "./stores/profiles";
 import { useSelectionStore } from "./stores/selection";
-import { useEnrichStore } from "./stores/enrich";
+import { usePostersStore } from "./stores/posters";
 import { useImdbStore } from "./stores/imdb";
 import { useUiStore } from "./stores/ui";
-import { syncSteps } from "./stores/profiles";
+import { displayName } from "./lib/profile";
+import { APP_NAME } from "./lib/brand";
 import DataModal from "./components/DataModal.vue";
+import MissingFilmsModal from "./components/MissingFilmsModal.vue";
+import SettingsModal from "./components/SettingsModal.vue";
+import SuggestionsModal from "./components/SuggestionsModal.vue";
 import ProgressBar from "./components/ProgressBar.vue";
 import Avatar from "./components/Avatar.vue";
 import Icon from "./components/Icon.vue";
@@ -18,7 +22,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 
 const profiles = useProfilesStore();
 const selection = useSelectionStore();
-const enrich = useEnrichStore();
+const posters = usePostersStore();
 const imdb = useImdbStore();
 const ui = useUiStore();
 const route = useRoute();
@@ -30,8 +34,9 @@ const tasks = computed(() => {
     const s = syncSteps(p);
     list.push({ id: "sync:" + name, label: `${name}: ${s.current?.label ?? ""}`, pct: s.pct });
   }
+  if (profiles.queue.length) list.push({ id: "queue", label: i18n.global.t("suggest.queued", { n: profiles.queue.length }, profiles.queue.length), pct: null });
   if (imdb.running) list.push({ id: "imdb", label: imdb.activeStep?.label ?? "IMDb", pct: imdb.overallPct });
-  if (enrich.running) list.push({ id: "posters", label: t("posters.title"), pct: enrich.progress.total ? Math.floor((enrich.progress.done / enrich.progress.total) * 100) : null });
+  if (posters.running) list.push({ id: "posters", label: t("posters.title"), pct: posters.progress.total ? Math.floor(posters.pct) : null });
   return list;
 });
 const menuOpen = ref(false);
@@ -45,13 +50,14 @@ onMounted(async () => {
   }
   profiles.init();
   imdb.init();
-  enrich.init();
+  posters.init();
 });
 watch(() => route.path, () => (menuOpen.value = false));
 
 const analyses = [
   { to: "/analise", key: "nav.analysis", icon: "chart" },
   { to: "/grupo", key: "nav.group", icon: "group" },
+  { to: "/roleta", key: "nav.roulette", icon: "dice" },
 ];
 </script>
 
@@ -64,7 +70,7 @@ const analyses = [
       <button class="btn btn-ghost btn-sm !px-2" :aria-label="$t('sidebar.openMenu')" @click="menuOpen = true">
         <Icon name="menu" :size="20" />
       </button>
-      <span class="font-semibold tracking-tight">Letterbox Group Hug</span>
+      <span class="font-semibold tracking-tight">{{ APP_NAME }}</span>
     </div>
 
     <div v-if="menuOpen" class="fixed bottom-0 left-0 right-0 top-[var(--tb)] z-30 bg-black/50 md:hidden" @click="menuOpen = false" />
@@ -76,7 +82,7 @@ const analyses = [
       <div class="flex h-14 shrink-0 items-center justify-between px-4" :class="{ 'md:hidden': ui.customTitlebar }">
         <span class="flex items-center gap-2 font-semibold tracking-tight">
           <BrandMark :size="28" />
-          Letterbox Group Hug
+          {{ APP_NAME }}
         </span>
         <button class="btn btn-ghost btn-sm !px-2 md:hidden" :aria-label="$t('sidebar.closeMenu')" @click="menuOpen = false">
           <Icon name="x" :size="18" />
@@ -90,9 +96,9 @@ const analyses = [
         class="mx-2 mt-2 flex items-center gap-3 rounded-lg border border-accent/40 bg-accent/[0.07] p-2.5 transition-colors hover:bg-accent/[0.12]"
         :title="$t('sidebar.main')"
       >
-        <Avatar :src="profiles.main.avatarUrl" :name="profiles.main.displayName ?? profiles.main.username" :size="40" class="ring-2 ring-accent ring-offset-2 ring-offset-surface" />
+        <Avatar :src="profiles.main.avatarUrl" :name="displayName(profiles.main)" :size="40" class="ring-2 ring-accent ring-offset-2 ring-offset-surface" />
         <span class="min-w-0 flex-1">
-          <span class="block truncate text-sm font-semibold">{{ profiles.main.displayName ?? profiles.main.username }}</span>
+          <span class="block truncate text-sm font-semibold">{{ displayName(profiles.main) }}</span>
           <span class="block truncate text-xs text-muted">@{{ profiles.main.username }}</span>
         </span>
         <Icon name="star" :size="15" class="shrink-0 text-accent" />
@@ -127,13 +133,13 @@ const analyses = [
                 type="checkbox"
                 class="h-4 w-4 shrink-0 accent-[var(--accent)]"
                 :checked="selection.isActive(p.id)"
-                :aria-label="p.displayName ?? p.username"
+                :aria-label="displayName(p)"
                 @change="selection.toggle(p.id)"
               />
-              <Avatar :src="p.avatarUrl" :name="p.displayName ?? p.username" :size="p.id === profiles.mainId ? 32 : 26" />
+              <Avatar :src="p.avatarUrl" :name="displayName(p)" :size="p.id === profiles.mainId ? 32 : 26" />
               <span class="min-w-0 flex-1">
                 <span class="block truncate text-sm" :class="selection.isActive(p.id) ? 'font-medium text-text' : 'text-muted'">
-                  {{ p.displayName ?? p.username }}
+                  {{ displayName(p) }}
                 </span>
                 <span v-if="p.id === profiles.mainId" class="block text-xs text-muted">{{ $t("sidebar.main") }}</span>
               </span>
@@ -169,11 +175,16 @@ const analyses = [
       </button>
 
       <div class="shrink-0 border-t border-border p-2">
-        <RouterLink to="/config" class="nav-link"><Icon name="settings" />{{ $t("nav.settings") }}</RouterLink>
+        <button class="nav-link w-full cursor-pointer" :class="{ 'router-link-active': ui.settingsOpen }" aria-haspopup="dialog" @click="ui.settingsOpen = true; menuOpen = false">
+          <Icon name="settings" />{{ $t("nav.settings") }}
+        </button>
       </div>
     </aside>
 
     <DataModal />
+    <MissingFilmsModal />
+    <SettingsModal />
+    <SuggestionsModal :open="ui.suggestOpen" @close="ui.suggestOpen = false" />
 
     <main class="min-h-0 min-w-0 flex-1 overflow-y-auto">
       <div class="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">

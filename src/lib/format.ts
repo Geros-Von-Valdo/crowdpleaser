@@ -1,4 +1,34 @@
-import { t } from "./i18n";
+import { t } from "../i18n";
+
+/** Média ignorando valores ausentes; `null` se não houver nenhum. */
+export function mean(xs: readonly (number | null)[]): number | null {
+  const v = xs.filter((x): x is number => x !== null);
+  return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+}
+
+/** 0–1 → "42%"; ausente → "—". */
+export function fmtPct(x: number | null): string {
+  return x === null ? "—" : Math.round(x * 100) + "%";
+}
+
+/** Nota em estrelas com 2 casas ("3.75★"); ausente → "—". */
+export function fmtStars(x: number | null): string {
+  return x === null ? "—" : x.toFixed(2) + "★";
+}
+
+/** Fatia de um total: "23%", com uma casa abaixo de 10% ("4.5%"); total zero → "—". */
+export function fmtShare(n: number, total: number): string {
+  if (total <= 0) return "—";
+  const p = (n / total) * 100;
+  return (p > 0 && p < 10 ? p.toFixed(1) : Math.round(p)) + "%";
+}
+
+/** Diferença de nota com sinal ("+0.40★", "−0.25★"); ausente → "—". */
+export function fmtStarsDiff(x: number | null): string {
+  if (x === null) return "—";
+  const v = Math.abs(x) < 0.005 ? 0 : x;
+  return (v > 0 ? "+" : v < 0 ? "−" : "±") + Math.abs(v).toFixed(2) + "★";
+}
 
 export function fmtBytes(n: number): string {
   if (n >= 1_073_741_824) return (n / 1_073_741_824).toFixed(2) + " GB";

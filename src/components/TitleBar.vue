@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { APP_NAME } from "../lib/brand";
 import BrandMark from "./BrandMark.vue";
 import Icon from "./Icon.vue";
 
@@ -27,7 +28,7 @@ onUnmounted(() => stop?.());
     </button>
     <div class="pointer-events-none flex items-center gap-2 pl-3 md:pl-3.5" data-tauri-drag-region>
       <BrandMark :size="20" />
-      <span class="text-[13px] font-semibold tracking-tight">Letterbox Group Hug</span>
+      <span class="text-[13px] font-semibold tracking-tight">{{ APP_NAME }}</span>
     </div>
     <div class="flex-1" data-tauri-drag-region />
     <button class="flex w-11 items-center justify-center text-muted transition-colors hover:bg-surface-2 hover:text-text" :aria-label="$t('window.minimize')" @click="win.minimize()">

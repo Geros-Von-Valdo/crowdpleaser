@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import type { ProfileSummary } from "../stores/profiles";
+import { displayName } from "../lib/profile";
+import type { ProfileSummary } from "../types";
 import Combobox from "./Combobox.vue";
 import type { ComboOption } from "./combo";
 
@@ -13,7 +14,7 @@ const { t } = useI18n();
 const options = computed<ComboOption[]>(() =>
   props.people.map((p) => ({
     value: p.id,
-    label: p.displayName ?? p.username,
+    label: displayName(p),
     sub: "@" + p.username,
     avatarUrl: p.avatarUrl,
     badge: p.id === props.mainId ? t("combo.main") : undefined,

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import type { GenreOption } from "../genreBoard";
+import type { GenreOption } from "../composables/useGenreBoard";
 
 const props = defineProps<{ options: GenreOption[]; modelValue: string | null }>();
 const emit = defineEmits<{ "update:modelValue": [string | null] }>();

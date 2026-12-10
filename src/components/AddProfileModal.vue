@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { guessUsername } from "../lib/profile";
 import { syncSteps, useProfilesStore } from "../stores/profiles";
 import Icon from "./Icon.vue";
 import Modal from "./Modal.vue";
@@ -25,14 +26,10 @@ watch(
   },
 );
 
-function normalize(v: string) {
-  return v.trim().replace(/^.*letterboxd\.com\//i, "").replace(/^[@/]+/, "").split(/[/?#]/)[0].toLowerCase();
-}
-
 async function submit() {
   const value = input.value.trim();
   if (!value || working.value) return;
-  key.value = normalize(value);
+  key.value = guessUsername(value);
   working.value = true;
   const ok = await store.add(value);
   working.value = false;

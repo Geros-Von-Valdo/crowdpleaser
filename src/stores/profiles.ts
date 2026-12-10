@@ -1,37 +1,22 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
-import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { UnlistenFn } from "@tauri-apps/api/event";
+import { api, errorText, onEvent, SETTINGS } from "../api";
 import { t } from "../i18n";
-import { fmtEta, type StepView } from "../format";
+import { fmtEta, type StepView } from "../lib/format";
+import { guessUsername } from "../lib/profile";
+import { parseUtc } from "../lib/time";
+import { profileHealth } from "../lib/profileHealth";
+import type { CheckProgress, ProfileSummary, SyncProgress, SyncStage } from "../types";
 
-export interface ProfileSummary {
-  id: number;
-  username: string;
-  displayName: string | null;
-  avatarUrl: string | null;
-  lastSyncedAt: string | null;
-  watchedCount: number;
-  watchlistCount: number;
-}
+type SyncStep = Exclude<SyncStage, "done">;
+const SYNC_ORDER: readonly SyncStep[] = ["profile", "watched", "watchlist", "saving"];
+const SYNC_WEIGHT: Record<SyncStep, number> = { profile: 0.05, watched: 0.5, watchlist: 0.4, saving: 0.05 };
 
-export interface Suggested {
-  username: string;
-  displayName: string | null;
-  avatarUrl: string | null;
-  mutual: boolean;
-}
-
-export interface SyncProgress {
-  username: string;
-  stage: "profile" | "watched" | "watchlist" | "saving" | "done";
-  page: number;
-  count: number;
-  expected: number | null;
-}
-
-const SYNC_ORDER = ["profile", "watched", "watchlist", "saving"] as const;
-const SYNC_WEIGHT: Record<(typeof SYNC_ORDER)[number], number> = { profile: 0.05, watched: 0.5, watchlist: 0.4, saving: 0.05 };
+/** Ao abrir o app, verifica sozinho os perfis não verificados há mais que isso. */
+const AUTO_CHECK_AFTER_MS = 60 * 60 * 1000;
+/** a verificação automática roda uma vez por abertura do app */
+let autoChecked = false;
 
 /** Início de cada etapa por usuário: base da estimativa de tempo restante. */
 const stageStart: Record<string, Record<string, number>> = {};
@@ -44,7 +29,7 @@ export function noteStage(p: SyncProgress) {
 
 /** Etapas da sincronização de um perfil, com porcentagem e tempo estimado por etapa. */
 export function syncSteps(p: SyncProgress): { steps: StepView[]; pct: number | null; current: StepView | null } {
-  const cur = p.stage === "done" ? SYNC_ORDER.length : SYNC_ORDER.indexOf(p.stage as (typeof SYNC_ORDER)[number]);
+  const cur = p.stage === "done" ? SYNC_ORDER.length : SYNC_ORDER.indexOf(p.stage);
   const steps: StepView[] = SYNC_ORDER.map((id, i) => {
     const state: StepView["state"] = i < cur ? "done" : i === cur ? "active" : "pending";
     let pct: number | null = null;
@@ -68,17 +53,12 @@ export function syncSteps(p: SyncProgress): { steps: StepView[]; pct: number | n
   });
   let acc = 0;
   for (const s of steps) {
-    const w = SYNC_WEIGHT[s.id as (typeof SYNC_ORDER)[number]];
+    const w = SYNC_WEIGHT[s.id as SyncStep];
     if (s.state === "done") acc += w;
     else if (s.state === "active") acc += w * ((s.pct ?? 0) / 100);
   }
   const pct = p.stage === "done" ? 100 : Math.min(99, Math.round(acc * 100));
   return { steps, pct, current: steps.find((s) => s.state === "active") ?? null };
-}
-
-export function describeProgress(p: SyncProgress): string {
-  const { current } = syncSteps(p);
-  return current ? `${current.label}${current.detail ? ": " + current.detail : ""}` : t("sync.done");
 }
 
 export function progressPct(p: SyncProgress): number | null {
@@ -97,21 +77,34 @@ export const useProfilesStore = defineStore("profiles", () => {
   const ordered = computed(() => [...profiles.value].sort((a, b) => Number(b.id === mainId.value) - Number(a.id === mainId.value)));
   const others = computed(() => ordered.value.filter((p) => p.id !== mainId.value));
   let unlisten: UnlistenFn | null = null;
+  let unlistenCheck: UnlistenFn | null = null;
 
   async function init() {
-    if (!unlisten) {
-      unlisten = await listen<SyncProgress>("sync-progress", (e) => {
-        noteStage(e.payload);
-        syncing.value = { ...syncing.value, [e.payload.username]: e.payload };
-      });
-    }
+    unlisten ??= await onEvent("sync-progress", (p) => {
+      noteStage(p);
+      syncing.value = { ...syncing.value, [p.username]: p };
+    });
+    unlistenCheck ??= await onEvent("check-progress", (p) => {
+      if (p.id === checkCurrent.value) checkStep.value = p;
+    });
     await load();
+    if (!autoChecked) {
+      autoChecked = true;
+      autoCheck();
+    }
+  }
+
+  /** Verificação rápida automática ao abrir o app (só dos perfis verificados há mais de 1 h). */
+  function autoCheck() {
+    const now = Date.now();
+    const due = ordered.value.filter((p) => now - (parseUtc(p.checkedAt ?? p.lastSyncedAt)?.getTime() ?? 0) >= AUTO_CHECK_AFTER_MS);
+    if (due.length) enqueueChecks(due, true);
   }
 
   async function load() {
-    profiles.value = await invoke<ProfileSummary[]>("list_profiles");
+    profiles.value = await api.listProfiles();
     try {
-      const v = await invoke<string | null>("get_setting", { key: "main_profile_id" });
+      const v = await api.getSetting(SETTINGS.mainProfileId);
       const id = v ? Number(v) : null;
       mainId.value = id !== null && profiles.value.some((p) => p.id === id) ? id : null;
     } catch {
@@ -124,46 +117,200 @@ export const useProfilesStore = defineStore("profiles", () => {
   async function setMain(id: number) {
     mainId.value = id;
     try {
-      await invoke("set_setting", { key: "main_profile_id", value: String(id) });
+      await api.setSetting(SETTINGS.mainProfileId, String(id));
     } catch (e) {
-      error.value = String(e);
+      error.value = errorText(e);
     }
   }
 
-  async function run(username: string, task: () => Promise<unknown>) {
+  /**
+   * Fila de downloads de perfil: um por vez, na ordem dos pedidos (o backend também só baixa um
+   * perfil por vez e espaça cada requisição). Quem está esperando aparece em `queue`.
+   */
+  const queue = ref<string[]>([]);
+  /** username → mensagem do último erro de download (some ao tentar de novo) */
+  const failures = ref<Record<string, string>>({});
+  /** adicionados nesta sessão (para as sugestões mostrarem "adicionado" em vez de sumir) */
+  const recentlyAdded = ref<Set<string>>(new Set());
+  let chain: Promise<unknown> = Promise.resolve();
+
+  function enqueue(username: string, task: () => Promise<unknown>): Promise<boolean> {
+    if (syncing.value[username] || queue.value.includes(username)) return Promise.resolve(false);
+    const { [username]: _, ...rest } = failures.value;
+    failures.value = rest;
+    queue.value = [...queue.value, username];
+    const turn = chain.then(async () => {
+      if (!queue.value.includes(username)) return false; // saiu da fila antes da vez
+      queue.value = queue.value.filter((u) => u !== username);
+      return runNow(username, task);
+    });
+    chain = turn.catch(() => {});
+    return turn;
+  }
+
+  /** Tira da fila um pedido que ainda não começou. */
+  function dequeue(username: string) {
+    queue.value = queue.value.filter((u) => u !== username);
+  }
+
+  async function runNow(username: string, task: () => Promise<unknown>): Promise<boolean> {
     error.value = null;
     syncing.value = { ...syncing.value, [username]: { username, stage: "profile", page: 0, count: 0, expected: null } };
+    // A lista é recarregada sem `await`: o próximo da fila começa assim que este download acaba,
+    // sem esperar a releitura (que pode demorar se a importação do IMDb estiver gravando).
     try {
       await task();
-      await load();
+      recentlyAdded.value = new Set(recentlyAdded.value).add(username);
+      void load().catch(() => {});
+      return true;
     } catch (e) {
-      error.value = String(e);
+      const msg = errorText(e);
+      error.value = msg;
+      failures.value = { ...failures.value, [username]: msg };
+      void load().catch(() => {}); // o erro fica registrado no perfil
+      return false;
     } finally {
       const { [username]: _, ...rest } = syncing.value;
       syncing.value = rest;
     }
   }
 
-  /** `input` pode ser URL ou username. Retorna true se deu certo. */
-  async function add(input: string): Promise<boolean> {
-    const key = input.trim().replace(/^.*letterboxd\.com\//i, "").replace(/^[@/]+/, "").split(/[/?#]/)[0].toLowerCase();
-    await run(key, () => invoke("add_profile", { input }));
-    return error.value === null;
+  /**
+   * Fila de verificações: uma por vez (cada uma faz 3 requisições pequenas, e o backend ainda
+   * espaça cada requisição). Pedidos repetidos não entram de novo; perfis baixando são pulados.
+   */
+  const checkQueue = ref<number[]>([]);
+  /** perfil sendo verificado agora */
+  const checkCurrent = ref<number | null>(null);
+  const checkStep = ref<CheckProgress | null>(null);
+  /** a rodada de verificação (para o progresso e o resumo no fim) */
+  const checkRun = ref<{ total: number; done: number; ok: number; changed: number; failed: number; auto: boolean; finishedAt: number | null } | null>(null);
+  let checkWorker: Promise<void> | null = null;
+
+  /** compatível com quem já perguntava "está verificando este?" */
+  const checking = computed(() => new Set([...(checkCurrent.value !== null ? [checkCurrent.value] : []), ...checkQueue.value]));
+  const checkingAll = computed(() => checkCurrent.value !== null || checkQueue.value.length > 0);
+
+  /** 0–100 da rodada atual, contando a etapa (1 de 3) do perfil em andamento */
+  const checkPct = computed(() => {
+    const r = checkRun.value;
+    if (!r || !r.total) return null;
+    const partial = checkCurrent.value !== null && checkStep.value ? (checkStep.value.step - 1) / checkStep.value.steps : 0;
+    return Math.min(100, Math.round(((r.done + partial) / r.total) * 100));
+  });
+
+  function replace(updated: ProfileSummary) {
+    profiles.value = profiles.value.map((p) => (p.id === updated.id ? updated : p));
   }
 
-  async function resync(p: ProfileSummary) {
-    await run(p.username, () => invoke("sync_profile", { id: p.id }));
+  function enqueueChecks(list: ProfileSummary[], auto = false) {
+    const fresh = list.filter(
+      (p) => p.id !== checkCurrent.value && !checkQueue.value.includes(p.id) && !syncing.value[p.username] && !queue.value.includes(p.username),
+    );
+    if (!fresh.length) return;
+    const run = checkRun.value;
+    if (!run || run.finishedAt !== null) {
+      checkRun.value = { total: fresh.length, done: 0, ok: 0, changed: 0, failed: 0, auto, finishedAt: null };
+    } else {
+      run.total += fresh.length;
+      run.auto = run.auto && auto;
+    }
+    checkQueue.value = [...checkQueue.value, ...fresh.map((p) => p.id)];
+    checkWorker ??= drainChecks().finally(() => (checkWorker = null));
   }
+
+  async function drainChecks() {
+    while (checkQueue.value.length) {
+      const [id, ...rest] = checkQueue.value;
+      checkQueue.value = rest;
+      const p = profiles.value.find((x) => x.id === id);
+      const run = checkRun.value!;
+      if (!p || syncing.value[p.username]) {
+        run.total = Math.max(0, run.total - 1);
+        continue;
+      }
+      checkCurrent.value = id;
+      checkStep.value = null;
+      try {
+        const updated = await api.checkProfile(id);
+        replace(updated);
+        const h = profileHealth(updated).kind;
+        if (h === "changed") run.changed++;
+        else if (h === "error") run.failed++;
+        else run.ok++;
+      } catch {
+        run.failed++;
+        await load().catch(() => {});
+      } finally {
+        run.done++;
+        checkCurrent.value = null;
+        checkStep.value = null;
+      }
+    }
+    if (checkRun.value) checkRun.value.finishedAt = Date.now();
+  }
+
+  /** Verifica um perfil (entra na fila de verificações). */
+  function check(p: ProfileSummary) {
+    enqueueChecks([p]);
+  }
+
+  /** Verifica todos, um por vez. */
+  function checkAll() {
+    enqueueChecks(ordered.value);
+  }
+
+  /** Para a rodada: o que está em andamento termina, o resto sai da fila. */
+  function stopChecks() {
+    const run = checkRun.value;
+    if (run) run.total -= checkQueue.value.length;
+    checkQueue.value = [];
+  }
+
+  function dismissCheckRun() {
+    if (checkRun.value?.finishedAt !== null) checkRun.value = null;
+  }
+
+  /** perfis cuja última verificação mostrou mudanças */
+  const changedProfiles = computed(() => ordered.value.filter((p) => profileHealth(p).kind === "changed"));
+
+  /** Atualiza (download incremental) só os perfis com mudanças. */
+  function syncChanged() {
+    for (const p of changedProfiles.value) void resync(p);
+  }
+
+  /** `input` pode ser URL ou username. Entra na fila; resolve com true se o download deu certo. */
+  function add(input: string): Promise<boolean> {
+    return enqueue(guessUsername(input), () => api.addProfile(input));
+  }
+
+  function resync(p: ProfileSummary, full = false): Promise<boolean> {
+    return enqueue(p.username, () => api.syncProfile(p.id, full));
+  }
+
+  /** Põe todos os perfis na fila de atualização (incremental: só lê o que mudou). */
+  async function syncAll(): Promise<{ ok: number; failed: number }> {
+    const results = await Promise.all(ordered.value.map((p) => resync(p)));
+    const ok = results.filter(Boolean).length;
+    return { ok, failed: results.length - ok };
+  }
+
+  /** algum perfil baixando ou na fila */
+  const busy = computed(() => queue.value.length > 0 || Object.keys(syncing.value).length > 0);
 
   async function remove(p: ProfileSummary) {
     error.value = null;
     try {
-      await invoke("remove_profile", { id: p.id });
+      await api.removeProfile(p.id);
       await load();
     } catch (e) {
-      error.value = String(e);
+      error.value = errorText(e);
     }
   }
 
-  return { profiles, syncing, error, mainId, main, ordered, others, setMain, init, load, add, resync, remove };
+  return {
+    profiles, syncing, queue, failures, recentlyAdded, checking, checkingAll, error, mainId, main, ordered, others,
+    busy, setMain, init, load, add, resync, syncAll, dequeue, check, checkAll, remove,
+    checkQueue, checkCurrent, checkStep, checkRun, checkPct, changedProfiles, stopChecks, dismissCheckRun, syncChanged,
+  };
 });

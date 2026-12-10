@@ -8,7 +8,9 @@ const router = createRouter({
     { path: "/analise", name: "analise", component: () => import("../views/AnalysisView.vue") },
     { path: "/comparar", redirect: "/grupo" },
     { path: "/grupo", name: "grupo", component: () => import("../views/GroupView.vue") },
-    { path: "/config", name: "config", component: () => import("../views/SettingsView.vue") },
+    { path: "/roleta", name: "roleta", component: () => import("../views/RouletteView.vue") },
+    // as configurações viraram um modal (aberto pela barra lateral)
+    { path: "/config", redirect: "/perfis" },
   ],
 });
 
