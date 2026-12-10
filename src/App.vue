@@ -54,18 +54,13 @@ onMounted(async () => {
 });
 watch(() => route.path, () => (menuOpen.value = false));
 
-// Troca de tela como rolo de filme: descer no menu puxa a película para cima, subir puxa para baixo.
-const NAV_ORDER = ["/perfis", "/analise", "/grupo", "/roleta"];
-const reelDir = ref<"reel-next" | "reel-prev">("reel-next");
-const reeling = ref(false);
+// Troca de tela como película: a ordem das rotas (meta.order, igual à da barra lateral) dá a direção.
+const routeDir = ref<"reel-down" | "reel-up">("reel-down");
 const mainEl = ref<HTMLElement | null>(null);
 watch(
-  () => route.path,
+  () => route.meta.order as number | undefined,
   (to, from) => {
-    const i = NAV_ORDER.indexOf(to);
-    const j = NAV_ORDER.indexOf(from);
-    reelDir.value = i >= 0 && j >= 0 && i < j ? "reel-prev" : "reel-next";
-    mainEl.value?.scrollTo({ top: 0 });
+    routeDir.value = to !== undefined && from !== undefined && to < from ? "reel-up" : "reel-down";
   },
 );
 
@@ -85,7 +80,7 @@ const analyses = [
       <button class="btn btn-ghost btn-sm !px-2" :aria-label="$t('sidebar.openMenu')" @click="menuOpen = true">
         <Icon name="menu" :size="20" />
       </button>
-      <span class="font-display text-lg font-extrabold tracking-wide">{{ APP_NAME }}</span>
+      <span class="font-display text-lg font-extrabold tracking-tight">{{ APP_NAME }}</span>
     </div>
 
     <div v-if="menuOpen" class="fixed bottom-0 left-0 right-0 top-[var(--tb)] z-30 bg-black/50 md:hidden" @click="menuOpen = false" />
@@ -97,7 +92,7 @@ const analyses = [
       <!-- borda de película -->
       <span class="film-edge pointer-events-none absolute inset-y-0 right-0 w-2" aria-hidden="true" />
       <div class="flex h-14 shrink-0 items-center justify-between px-4" :class="{ 'md:hidden': ui.customTitlebar }">
-        <span class="font-display flex items-center gap-2 text-xl font-extrabold tracking-wide">
+        <span class="font-display flex items-center gap-2 text-xl font-extrabold tracking-tight">
           <BrandMark :size="28" />
           {{ APP_NAME }}
         </span>
@@ -203,14 +198,11 @@ const analyses = [
     <SettingsModal />
     <SuggestionsModal :open="ui.suggestOpen" @close="ui.suggestOpen = false" />
 
-    <main ref="mainEl" class="min-h-0 min-w-0 flex-1 overflow-y-auto" :class="{ 'overflow-hidden': reeling }">
-      <!-- tela que sai e tela que entra dividem a mesma célula da grade e deslizam juntas, como película -->
-      <div class="relative mx-auto grid w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8" :class="{ 'overflow-clip': reeling, [reelDir]: reeling }">
-        <span v-if="reeling" class="reel-edge left-0" aria-hidden="true" />
-        <span v-if="reeling" class="reel-edge right-0" aria-hidden="true" />
+    <main ref="mainEl" class="min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <div class="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
         <RouterView v-slot="{ Component, route: r }">
-          <Transition :name="reelDir" @before-leave="reeling = true" @after-enter="reeling = false" @enter-cancelled="reeling = false">
-            <component :is="Component" :key="r.path" class="[grid-area:1/1]" />
+          <Transition :name="routeDir" mode="out-in" @before-enter="mainEl?.scrollTo({ top: 0 })">
+            <component :is="Component" :key="r.path" />
           </Transition>
         </RouterView>
       </div>

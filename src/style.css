@@ -1,17 +1,18 @@
 @import "tailwindcss";
 
-/* Letreiro: fonte condensada de cartaz, só em títulos, nome do app e números grandes. Embutida (sem internet). */
+/* Fontes embutidas (sem internet; OFL): Bricolage Grotesque nos títulos e destaques,
+   Plus Jakarta Sans no resto da interface. Ambas variáveis (um arquivo cobre todos os pesos). */
 @font-face {
-  font-family: "Big Shoulders Display";
-  font-weight: 700;
+  font-family: "Bricolage Grotesque";
+  font-weight: 200 800;
   font-display: swap;
-  src: url("./assets/fonts/big-shoulders-display-latin-700-normal.woff2") format("woff2");
+  src: url("./assets/fonts/bricolage-grotesque-latin-wght-normal.woff2") format("woff2-variations");
 }
 @font-face {
-  font-family: "Big Shoulders Display";
-  font-weight: 800;
+  font-family: "Plus Jakarta Sans";
+  font-weight: 200 800;
   font-display: swap;
-  src: url("./assets/fonts/big-shoulders-display-latin-800-normal.woff2") format("woff2");
+  src: url("./assets/fonts/plus-jakarta-sans-latin-wght-normal.woff2") format("woff2-variations");
 }
 
 /* ---------------------------------------------------------------------------
@@ -94,8 +95,8 @@
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
   --color-chart-6: var(--chart-6);
-  --font-display: "Big Shoulders Display", "Bahnschrift", "Arial Narrow", sans-serif;
-  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", sans-serif;
+  --font-display: "Bricolage Grotesque", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
 html,
@@ -210,38 +211,20 @@ body {
   transform: translateY(0);
 }
 
-/* Troca de tela como rolo de filme: a película corre na vertical (para cima ao descer no menu,
-   para baixo ao subir), com as bordas perfuradas correndo junto. */
-.reel-next-enter-active,
-.reel-next-leave-active,
-.reel-prev-enter-active,
-.reel-prev-leave-active {
-  transition: transform 460ms cubic-bezier(0.65, 0, 0.25, 1), opacity 460ms ease, filter 460ms ease;
+/* Troca de tela como película avançando: descer no menu = a tela sobe; subir = desce.
+   Saída rápida e entrada fluida (curta de propósito: app desktop não pode parecer lento). */
+.reel-down-leave-active,
+.reel-up-leave-active {
+  transition: transform 110ms ease-in, opacity 110ms ease-in;
 }
-.reel-next-enter-from { transform: translateY(65vh); opacity: 0.2; filter: blur(2px); }
-.reel-next-leave-to { transform: translateY(-65vh); opacity: 0.2; filter: blur(2px); }
-.reel-prev-enter-from { transform: translateY(-65vh); opacity: 0.2; filter: blur(2px); }
-.reel-prev-leave-to { transform: translateY(65vh); opacity: 0.2; filter: blur(2px); }
-.reel-edge {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 10px;
-  z-index: 5;
-  pointer-events: none;
-  background-image: radial-gradient(circle at 50% 50%, var(--bg) 0 2.4px, transparent 2.8px);
-  background-size: 10px 16px;
-  background-color: var(--slate-ink);
-  opacity: 0.85;
-  animation: reel-run 460ms cubic-bezier(0.65, 0, 0.25, 1) both;
+.reel-down-enter-active,
+.reel-up-enter-active {
+  transition: transform 170ms cubic-bezier(0.22, 1, 0.36, 1), opacity 170ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.reel-prev .reel-edge { animation-direction: reverse; }
-@keyframes reel-run {
-  from { background-position: 0 0; opacity: 0; }
-  20% { opacity: 0.85; }
-  80% { opacity: 0.85; }
-  to { background-position: 0 -320px; opacity: 0; }
-}
+.reel-down-leave-to { transform: translateY(-18px); opacity: 0; }
+.reel-down-enter-from { transform: translateY(22px); opacity: 0; }
+.reel-up-leave-to { transform: translateY(18px); opacity: 0; }
+.reel-up-enter-from { transform: translateY(-22px); opacity: 0; }
 
 /* Passos da roleta: avançar desliza para a esquerda, voltar para a direita (cruzando, sem pulo). */
 .step-next-enter-active,

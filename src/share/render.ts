@@ -1,3 +1,4 @@
+import { APP_NAME } from "../lib/brand";
 import { api } from "../api";
 import { posterAtWidth } from "../lib/posters";
 
@@ -28,8 +29,11 @@ export const SIZES: Record<ShareFormat, [number, number]> = { square: [1080, 108
 /** Quantidades oferecidas na janela de exportação. */
 export const COUNTS = [1, 5, 10] as const;
 
-const FONT = '"Segoe UI Variable Display","Segoe UI",system-ui,-apple-system,Roboto,"Helvetica Neue",sans-serif';
-const C = { bg: "#0e1116", surface2: "#1d232c", text: "#e6e9ee", muted: "#98a2b1", limeA: "#e2e53a", limeB: "#6fbf2e" };
+/** Mesmas fontes do app (embutidas; `renderShare` espera elas carregarem antes de desenhar). */
+const FONT = '"Plus Jakarta Sans",system-ui,-apple-system,"Segoe UI",sans-serif';
+const DISPLAY = '"Bricolage Grotesque",system-ui,sans-serif';
+/** Cores sólidas da identidade (sem degradê), as mesmas do ícone em src-tauri/app-icon.svg. */
+const C = { bg: "#0e1116", surface2: "#1d232c", text: "#e6e9ee", muted: "#98a2b1", lime: "#c6dc2e", iconBg: "#141920", amber: "#f0b04a", teal: "#4db6ac" };
 const CLAPPER =
   "M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3ZM6.2 5.3l3.1 3.9M12.4 3.4l3.1 4M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8Z";
 
@@ -73,8 +77,8 @@ export function loadImage(url: string): Promise<HTMLImageElement | null> {
 // ---------------------------------------------------------------------------
 type Ctx = CanvasRenderingContext2D;
 
-function font(ctx: Ctx, px: number, weight = 400) {
-  ctx.font = `${weight} ${px}px ${FONT}`;
+function font(ctx: Ctx, px: number, weight = 400, family = FONT) {
+  ctx.font = `${weight} ${px}px ${family}`;
 }
 
 /** Quebra o texto em até `maxLines` linhas; a última recebe reticências se faltar espaço. */
@@ -114,11 +118,51 @@ function rr(ctx: Ctx, x: number, y: number, w: number, h: number, r: number) {
 function background(ctx: Ctx, w: number, h: number) {
   ctx.fillStyle = C.bg;
   ctx.fillRect(0, 0, w, h);
-  const g = ctx.createRadialGradient(w * 0.12, -h * 0.05, 0, w * 0.12, -h * 0.05, Math.max(w, h) * 0.75);
-  g.addColorStop(0, "rgba(198,220,46,0.20)");
-  g.addColorStop(1, "rgba(198,220,46,0)");
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, w, h);
+}
+
+const THUMB = "M8.3 10.8 L11.4 3.4 C11.9 2.2 13.3 1.7 14.5 2.3 C15.4 2.8 15.9 3.8 15.6 4.9 L14.6 9.4 L19.4 9.4 C21.1 9.4 22.2 10.9 21.9 12.6 L20.5 18.7 C20.2 20.0 19.0 21.0 17.6 21.0 L9.9 21.0 C9.0 21.0 8.3 20.3 8.3 19.4 Z";
+
+/** Mini ícone do app (joinha + trio), mesma geometria de src-tauri/app-icon.svg (caixa 128). */
+function appIcon(ctx: Ctx, x: number, y: number, size: number) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(size / 128, size / 128);
+  ctx.fillStyle = C.iconBg;
+  ctx.beginPath();
+  ctx.roundRect(0, 0, 128, 128, 28);
+  ctx.fill();
+  ctx.save();
+  ctx.translate(26, 16);
+  ctx.scale(3.15, 3.15);
+  ctx.fillStyle = C.lime;
+  ctx.beginPath();
+  ctx.roundRect(2, 10.5, 4.4, 10.5, 2);
+  ctx.fill();
+  ctx.fill(new Path2D(THUMB));
+  ctx.restore();
+  for (const [cx, color] of [[40, C.amber], [64, C.lime], [88, C.teal]] as const) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(cx, 103, 8.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** Assinatura discreta no rodapé: mini ícone + nome do app, no canto inferior direito. */
+const SIGN_H = 34;
+function signature(ctx: Ctx, w: number, h: number, margin: number) {
+  font(ctx, 22, 700, DISPLAY);
+  const tw = ctx.measureText(APP_NAME).width;
+  const x = w - margin - tw - SIGN_H - 10;
+  const y = h - margin - SIGN_H;
+  ctx.globalAlpha = 0.85;
+  appIcon(ctx, x, y, SIGN_H);
+  ctx.fillStyle = C.muted;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(APP_NAME, x + SIGN_H + 10, y + SIGN_H / 2 + 1);
+  ctx.globalAlpha = 1;
 }
 
 function clapper(ctx: Ctx, x: number, y: number, size: number, color: string) {
@@ -141,22 +185,19 @@ function ring(ctx: Ctx, cx: number, cy: number, r: number, pct: number, label: s
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.stroke();
-  const g = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
-  g.addColorStop(0, C.limeA);
-  g.addColorStop(1, C.limeB);
-  ctx.strokeStyle = g;
+  ctx.strokeStyle = C.lime;
   ctx.beginPath();
   ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + (Math.max(1, pct) / 100) * Math.PI * 2);
   ctx.stroke();
 
   ctx.textBaseline = "alphabetic";
-  font(ctx, r * 0.78, 700);
+  font(ctx, r * 0.78, 800, DISPLAY);
   const numW = ctx.measureText(String(pct)).width;
   font(ctx, r * 0.36, 600);
   const pw = ctx.measureText("%").width;
   const startX = cx - (numW + pw) / 2;
   ctx.textAlign = "left";
-  font(ctx, r * 0.78, 700);
+  font(ctx, r * 0.78, 800, DISPLAY);
   ctx.fillStyle = C.text;
   ctx.fillText(String(pct), startX, cy + r * 0.28);
   font(ctx, r * 0.36, 600);
@@ -196,10 +237,7 @@ function avatar(ctx: Ctx, img: HTMLImageElement | null, name: string, cx: number
     ctx.fillText(initials(name), cx, cy + 1);
   }
   ctx.restore();
-  const g = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
-  g.addColorStop(0, C.limeA);
-  g.addColorStop(1, C.limeB);
-  ctx.strokeStyle = g;
+  ctx.strokeStyle = C.lime;
   ctx.lineWidth = Math.max(3, d * 0.035);
   ctx.beginPath();
   ctx.arc(cx, cy, r + ctx.lineWidth * 0.9, 0, Math.PI * 2);
@@ -360,6 +398,13 @@ function drawHeader(ctx: Ctx, plan: HeaderPlan, match: number | null, matchLabel
 // ---------------------------------------------------------------------------
 export async function renderShare(input: ShareInput, format: ShareFormat, canvas: HTMLCanvasElement): Promise<void> {
   const [w, h] = SIZES[format];
+  // o Canvas só usa a fonte embutida se ela já estiver carregada
+  await Promise.all(
+    ['800 40px "Bricolage Grotesque"', '400 20px "Plus Jakarta Sans"', '600 20px "Plus Jakarta Sans"', '700 20px "Plus Jakarta Sans"'].map((f) =>
+      document.fonts.load(f).catch(() => []),
+    ),
+  );
+  await document.fonts.ready;
   const [posterImgs, avatarImgs] = await Promise.all([
     Promise.all(input.films.map((f) => (f.posterUrl ? loadImage(f.posterUrl) : Promise.resolve(null)))),
     Promise.all(input.people.slice(0, 4).map((p) => (p.avatarUrl ? loadImage(p.avatarUrl) : Promise.resolve(null)))),
@@ -379,7 +424,9 @@ export async function renderShare(input: ShareInput, format: ShareFormat, canvas
     const height = planHeader(input.people, avatarImgs, base).height;
     const plan = planHeader(input.people, avatarImgs, { ...base, top: (h - height) / 2 });
     drawHeader(ctx, plan, input.match, input.matchLabel);
-    drawGrid(ctx, input.films, posterImgs, { x: 740, y: 60, w: w - 740 - 70, h: h - 120 });
+    // rodapé livre para a assinatura
+    drawGrid(ctx, input.films, posterImgs, { x: 740, y: 60, w: w - 740 - 70, h: h - 60 - (SIGN_H + 70) });
+    signature(ctx, w, h, 40);
     return;
   }
 
@@ -390,7 +437,9 @@ export async function renderShare(input: ShareInput, format: ShareFormat, canvas
   const plan = planHeader(input.people, avatarImgs, o);
   drawHeader(ctx, plan, input.match, input.matchLabel);
   const gridTop = o.top + plan.height + (format === "square" ? 26 : 50);
-  drawGrid(ctx, input.films, posterImgs, { x: 60, y: gridTop, w: w - 120, h: h - gridTop - (format === "square" ? 44 : 80) });
+  const margin = format === "square" ? 30 : 50;
+  drawGrid(ctx, input.films, posterImgs, { x: 60, y: gridTop, w: w - 120, h: h - gridTop - (margin + SIGN_H + 24) });
+  signature(ctx, w, h, margin);
 }
 
 export function fileName(people: SharePerson[], format: ShareFormat): string {

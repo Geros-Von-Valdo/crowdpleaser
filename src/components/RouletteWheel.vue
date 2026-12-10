@@ -30,7 +30,7 @@ const slices = computed(() => {
     return { key: p.key, path, color: `var(--chart-${(i % 6) + 1})`, text: label(p.name, max), textTransform, extra: p.profileId === null };
   });
 });
-const fontSize = computed(() => (props.people.length > 12 ? 8.5 : props.people.length > 8 ? 10 : 12.5));
+const fontSize = computed(() => (props.people.length > 12 ? 7.5 : props.people.length > 8 ? 9 : 11));
 </script>
 
 <template>
@@ -53,7 +53,7 @@ const fontSize = computed(() => (props.people.length > 12 ? 8.5 : props.people.l
             dominant-baseline="central"
             :font-size="fontSize"
             font-weight="800"
-            style="font-family: var(--font-display); letter-spacing: 0.02em"
+            style="font-family: var(--font-display); letter-spacing: -0.01em"
             :font-style="s.extra ? 'italic' : 'normal'"
             fill="#fff"
             stroke="rgba(0,0,0,0.45)"
