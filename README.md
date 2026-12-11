@@ -65,3 +65,7 @@ cd src-tauri && cargo test --lib
 ## Aviso
 
 Projeto não oficial, sem vínculo com o Letterboxd nem com o IMDb. Use com moderação e respeitando os termos de cada site.
+
+## Licença
+
+Distribuído sob a licença [MIT](LICENSE). Fontes embutidas (`Archivo` e `Plus Jakarta Sans`) seguem a licença SIL OFL 1.1 (textos em `src/assets/fonts/`).
