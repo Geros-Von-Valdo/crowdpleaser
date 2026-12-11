@@ -1,4 +1,3 @@
-import { APP_NAME } from "../lib/brand";
 import { api } from "../api";
 import { posterAtWidth } from "../lib/posters";
 
@@ -33,7 +32,7 @@ export const COUNTS = [1, 5, 10] as const;
 const FONT = '"Plus Jakarta Sans",system-ui,-apple-system,"Segoe UI",sans-serif';
 const DISPLAY = '"Archivo","Bahnschrift",sans-serif';
 /** Cores sólidas da identidade (sem degradê), as mesmas do ícone em src-tauri/app-icon.svg. */
-const C = { bg: "#0e1116", surface2: "#1d232c", text: "#e6e9ee", muted: "#98a2b1", lime: "#c6dc2e", iconBg: "#141920", amber: "#f0b04a", teal: "#4db6ac" };
+const C = { bg: "#0e1116", surface2: "#1d232c", text: "#e6e9ee", muted: "#98a2b1", lime: "#c6dc2e", iconBg: "#141920", green: "#3ec97a", gold: "#f5c518" };
 const CLAPPER =
   "M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3ZM6.2 5.3l3.1 3.9M12.4 3.4l3.1 4M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8Z";
 
@@ -121,8 +120,9 @@ function background(ctx: Ctx, w: number, h: number) {
 }
 
 const THUMB = "M8.3 10.8 L11.4 3.4 C11.9 2.2 13.3 1.7 14.5 2.3 C15.4 2.8 15.9 3.8 15.6 4.9 L14.6 9.4 L19.4 9.4 C21.1 9.4 22.2 10.9 21.9 12.6 L20.5 18.7 C20.2 20.0 19.0 21.0 17.6 21.0 L9.9 21.0 C9.0 21.0 8.3 20.3 8.3 19.4 Z";
+const STAR = "M12 1.8l3.1 6.3 6.9 1-5 4.9 1.2 6.9L12 17.6 5.8 20.9 7 14 2 9.1l6.9-1z";
 
-/** Mini ícone do app (joinha + trio), mesma geometria de src-tauri/app-icon.svg (caixa 128). */
+/** Mini ícone do app (joinha + 3 estrelas: verde, limão, amarelo), mesma geometria de src-tauri/app-icon.svg (caixa 128). */
 function appIcon(ctx: Ctx, x: number, y: number, size: number) {
   ctx.save();
   ctx.translate(x, y);
@@ -132,7 +132,7 @@ function appIcon(ctx: Ctx, x: number, y: number, size: number) {
   ctx.roundRect(0, 0, 128, 128, 28);
   ctx.fill();
   ctx.save();
-  ctx.translate(26, 16);
+  ctx.translate(26, 14);
   ctx.scale(3.15, 3.15);
   ctx.fillStyle = C.lime;
   ctx.beginPath();
@@ -140,28 +140,83 @@ function appIcon(ctx: Ctx, x: number, y: number, size: number) {
   ctx.fill();
   ctx.fill(new Path2D(THUMB));
   ctx.restore();
-  for (const [cx, color] of [[40, C.amber], [64, C.lime], [88, C.teal]] as const) {
+  const starPath = new Path2D(STAR);
+  for (const [sx, color] of [[25.7, C.green], [52.24, C.lime], [78.78, C.gold]] as const) {
+    ctx.save();
+    ctx.translate(sx, 91);
+    ctx.scale(0.98, 0.98);
     ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.arc(cx, 103, 8.5, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fill(starPath);
+    ctx.restore();
   }
   ctx.restore();
 }
 
-/** Assinatura discreta no rodapé: mini ícone + nome do app, no canto inferior direito. */
-const SIGN_H = 34;
-function signature(ctx: Ctx, w: number, h: number, margin: number) {
-  font(ctx, 22, 700, DISPLAY);
-  const tw = ctx.measureText(APP_NAME).width;
-  const x = w - margin - tw - SIGN_H - 10;
-  const y = h - margin - SIGN_H;
-  ctx.globalAlpha = 0.85;
-  appIcon(ctx, x, y, SIGN_H);
-  ctx.fillStyle = C.muted;
-  ctx.textAlign = "left";
+const TICKET_CLIP =
+  "M13 6 H104.5 A3.5 3.5 0 0 0 111.5 6 H275 Q282 6 282 13 V22.5 A5.5 5.5 0 0 0 282 33.5 V43 Q282 50 275 50 H111.5 A3.5 3.5 0 0 0 104.5 50 H13 Q6 50 6 43 V33.5 A5.5 5.5 0 0 0 6 22.5 V13 Q6 6 13 6 Z";
+const STUB_OUTLINE = "M104.5 6 H13 Q6 6 6 13 V22.5 A5.5 5.5 0 0 0 6 33.5 V43 Q6 50 13 50 H104.5";
+
+/** Wordmark em formato de ingresso (mesma geometria de BrandWordmark.vue, caixa 288×56). */
+function ticketWordmark(ctx: Ctx, x: number, y: number, height: number) {
+  const k = height / 56;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(k, k);
+  ctx.save();
+  ctx.clip(new Path2D(TICKET_CLIP));
+  ctx.fillStyle = "#1b222c";
+  ctx.fillRect(6, 6, 102, 44);
+  ctx.fillStyle = C.lime;
+  ctx.fillRect(108, 6, 174, 44);
+  ctx.strokeStyle = C.iconBg;
+  ctx.lineWidth = 2;
+  ctx.lineCap = "round";
+  ctx.setLineDash([3.2, 3.4]);
+  ctx.beginPath();
+  ctx.moveTo(108, 12.5);
+  ctx.lineTo(108, 43.5);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  font(ctx, 20, 900, DISPLAY);
+  ctx.fillStyle = C.text;
+  ctx.fillText("CROWD", 60, 25);
+
+  const starPath = new Path2D(STAR);
+  for (const [sx, color] of [[35.5, C.green], [53.3, C.lime], [71.1, C.gold]] as const) {
+    ctx.save();
+    ctx.translate(sx, 32.2);
+    ctx.scale(0.56, 0.56);
+    ctx.fillStyle = color;
+    ctx.fill(starPath);
+    ctx.restore();
+  }
+
   ctx.textBaseline = "middle";
-  ctx.fillText(APP_NAME, x + SIGN_H + 10, y + SIGN_H / 2 + 1);
+  font(ctx, 28, 900, DISPLAY);
+  ctx.fillStyle = C.iconBg;
+  ctx.fillText("PLEASER", 192, 28.5);
+  ctx.restore();
+
+  ctx.strokeStyle = "#313d4d";
+  ctx.lineWidth = 1.6;
+  ctx.lineJoin = "round";
+  ctx.stroke(new Path2D(STUB_OUTLINE));
+  ctx.restore();
+}
+
+/** Assinatura discreta no rodapé: mini ícone + ingresso estilizado, no canto inferior direito. */
+const SIGN_H = 38;
+function signature(ctx: Ctx, w: number, h: number, margin: number) {
+  const ticketW = Math.round((SIGN_H * 288) / 56);
+  const iconS = SIGN_H - 4;
+  const x = w - margin - ticketW - iconS - 10;
+  const y = h - margin - SIGN_H;
+  ctx.globalAlpha = 0.92;
+  appIcon(ctx, x, y + 2, iconS);
+  ticketWordmark(ctx, x + iconS + 10, y, SIGN_H);
   ctx.globalAlpha = 1;
 }
 

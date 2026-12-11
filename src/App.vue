@@ -8,7 +8,6 @@ import { usePostersStore } from "./stores/posters";
 import { useImdbStore } from "./stores/imdb";
 import { useUiStore } from "./stores/ui";
 import { displayName } from "./lib/profile";
-import { APP_NAME } from "./lib/brand";
 import DataModal from "./components/DataModal.vue";
 import MissingFilmsModal from "./components/MissingFilmsModal.vue";
 import SettingsModal from "./components/SettingsModal.vue";
@@ -17,6 +16,7 @@ import ProgressBar from "./components/ProgressBar.vue";
 import Avatar from "./components/Avatar.vue";
 import Icon from "./components/Icon.vue";
 import BrandMark from "./components/BrandMark.vue";
+import BrandWordmark from "./components/BrandWordmark.vue";
 import TitleBar from "./components/TitleBar.vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -85,7 +85,7 @@ const analyses = [
       <button class="btn btn-ghost btn-sm !px-2" :aria-label="$t('sidebar.openMenu')" @click="menuOpen = true">
         <Icon name="menu" :size="20" />
       </button>
-      <span class="font-display text-lg font-bold tracking-normal">{{ APP_NAME }}</span>
+      <BrandWordmark :height="24" />
     </div>
 
     <div v-if="menuOpen" class="fixed bottom-0 left-0 right-0 top-[var(--tb)] z-30 bg-black/50 md:hidden" @click="menuOpen = false" />
@@ -101,9 +101,9 @@ const analyses = [
         aria-hidden="true"
       />
       <div class="flex h-14 shrink-0 items-center justify-between px-4" :class="{ 'md:hidden': ui.customTitlebar }">
-        <span class="font-display flex items-center gap-2 text-xl font-bold tracking-normal">
-          <BrandMark :size="28" />
-          {{ APP_NAME }}
+        <span class="flex items-center gap-2">
+          <BrandMark :size="26" />
+          <BrandWordmark :height="26" />
         </span>
         <button class="btn btn-ghost btn-sm !px-2 md:hidden" :aria-label="$t('sidebar.closeMenu')" @click="menuOpen = false">
           <Icon name="x" :size="18" />

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gera os ícones do Crowdpleaser (Joinha + Trio, vetor plano sem degradê).
+"""Gera os ícones do Crowdpleaser (Joinha + 3 Estrelas: verde, limão, amarelo — vetor plano sem degradê).
 
 Uso (na raiz do projeto):
     python tools/gen_icons.py              # gera SVGs e todos os ícones do Tauri
@@ -22,18 +22,19 @@ THUMB_PATH = (
     "C20.2 20.0 19.0 21.0 17.6 21.0 L9.9 21.0 "
     "C9.0 21.0 8.3 20.3 8.3 19.4 Z"
 )
+STAR_PATH = "M12 1.8l3.1 6.3 6.9 1-5 4.9 1.2 6.9L12 17.6 5.8 20.9 7 14 2 9.1l6.9-1z"
 
 
-def compose(size: int, bg: str, accent: str, dots: tuple[str, str, str]) -> str:
+def compose(size: int, bg: str, accent: str, stars: tuple[str, str, str]) -> str:
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 128 128">
   <rect width="128" height="128" rx="28" fill="{bg}"/>
-  <g transform="translate(26 16) scale(3.15)" fill="{accent}">
+  <g transform="translate(26 14) scale(3.15)" fill="{accent}">
     <rect x="2" y="10.5" width="4.4" height="10.5" rx="2"/>
     <path d="{THUMB_PATH}"/>
   </g>
-  <circle cx="40" cy="103" r="8.5" fill="{dots[0]}"/>
-  <circle cx="64" cy="103" r="8.5" fill="{dots[1]}"/>
-  <circle cx="88" cy="103" r="8.5" fill="{dots[2]}"/>
+  <g transform="translate(25.7 91) scale(0.98)" fill="{stars[0]}"><path d="{STAR_PATH}"/></g>
+  <g transform="translate(52.24 91) scale(0.98)" fill="{stars[1]}"><path d="{STAR_PATH}"/></g>
+  <g transform="translate(78.78 91) scale(0.98)" fill="{stars[2]}"><path d="{STAR_PATH}"/></g>
 </svg>
 """
 
@@ -42,16 +43,16 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--bg", default="#141920", help="cor sólida do fundo")
     ap.add_argument("--accent", default="#c6dc2e", help="cor do joinha")
-    ap.add_argument("--dots", nargs=3, default=["#f0b04a", "#c6dc2e", "#4db6ac"], metavar=("C1", "C2", "C3"), help="cores das 3 bolinhas")
+    ap.add_argument("--stars", nargs=3, default=["#3ec97a", "#c6dc2e", "#f5c518"], metavar=("S1", "S2", "S3"), help="cores das 3 estrelas")
     ap.add_argument("--svg-only", action="store_true", help="não executar `tauri icon`")
     ap.add_argument("--keep-mobile", action="store_true", help="manter as pastas android/ e ios/ geradas pelo Tauri")
     args = ap.parse_args()
 
     src = ROOT / "src-tauri" / "app-icon.svg"
-    src.write_text(compose(1024, args.bg, args.accent, tuple(args.dots)), encoding="utf-8")
+    src.write_text(compose(1024, args.bg, args.accent, tuple(args.stars)), encoding="utf-8")
     fav = ROOT / "public" / "favicon.svg"
     fav.parent.mkdir(exist_ok=True)
-    fav.write_text(compose(64, args.bg, args.accent, tuple(args.dots)), encoding="utf-8")
+    fav.write_text(compose(64, args.bg, args.accent, tuple(args.stars)), encoding="utf-8")
     print(f"✓ {src.relative_to(ROOT)}\n✓ {fav.relative_to(ROOT)}")
 
     if args.svg_only:

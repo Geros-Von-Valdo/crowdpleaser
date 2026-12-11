@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="public/logo.svg" alt="Crowdpleaser" width="380" />
+</p>
+
 # Crowdpleaser
 
 App de desktop (Tauri 2 + Vue 3 + TypeScript) que compara perfis do Letterboxd e encontra o *crowdpleaser*: o filme
@@ -6,8 +10,8 @@ em dupla. Disponível em português, inglês e francês.
 
 ## Como funciona
 
-- Lê as páginas públicas do Letterboxd com calma (requisições espaçadas; para ao receber 403/429).
-- Detalhes dos filmes (gêneros, direção, duração, nota) vêm dos arquivos públicos de dados do IMDb. Não há chaves de API.
+- Lê as páginas públicas do Letterboxd com calma (requisições espaçadas; para ao receber 403/429) — ou importa direto o `.zip` / `.csv` oficial exportado da sua conta do Letterboxd, sem nenhuma requisição ao site.
+- Detalhes dos filmes (gêneros, direção, duração, nota) vêm dos arquivos públicos de dados do IMDb. Não há chaves de API. Curtas/itens sem ficha no IMDb podem ir para a lista de ignorados.
 - Pôsteres são buscados sob demanda, só para o que está na tela.
 - Os dados ficam num SQLite local (pasta de dados do app). Nada é enviado a servidores próprios.
 - Cada perfil mostra quando foi baixado e se precisa de atenção (erro, filmes novos no site ou download antigo).

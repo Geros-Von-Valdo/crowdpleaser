@@ -22,32 +22,44 @@
    --------------------------------------------------------------------------- */
 :root {
   color-scheme: light;
-  --bg: #f3f4f6;
-  --surface: #ffffff;
-  --surface-2: #eceef2;
-  --border: #d5d9e0;
-  --text: #161a20;
-  --muted: #5b6572;
-  --accent: #587000;
+  /* Modo claro quente (papel-cinema): limpo, sem branco estourado e sem fundo esverdeado turvo */
+  --bg: #eceae4;
+  --surface: #f7f6f2;
+  --surface-2: #e2dfd7;
+  --border: #cfcbc1;
+  --text: #16181d;
+  --muted: #595e6a;
+  --accent: #1e7a46;
   --accent-fg: #ffffff;
-  --accent-2: #0f7f76;
-  --danger: #c23b3b;
-  --ok: #1f8a55;
-  --warn: #a15c07;
-  /* uma cor por gráfico das estatísticas: tons da família verde/petróleo do acento (>= 3:1 no fundo) */
-  --chart-1: #587000;
-  --chart-2: #1f5f2e;
-  --chart-3: #8a6d00;
-  --chart-4: #0f7f76;
-  --chart-5: #0b6e8c;
-  --chart-6: #6b8e00;
-  /* cinema: listras da claquete (tinta/giz seguem o tema) e lâmpadas do letreiro */
-  --slate-ink: #1c1f24;
-  --slate-chalk: #f4f2ea;
-  --marquee: #e0a91b;
-  --tip-bg: #1c1f24;
-  --tip-fg: #f4f2ea;
-  --tip-border: #1c1f24;
+  --accent-2: #1c6b94;
+  --danger: #c03939;
+  --ok: #1b8048;
+  --warn: #a66905;
+  /* uma cor por gráfico das estatísticas: mesma ordem de matizes do escuro (limão, verde, ouro, petróleo, azul, âmbar) */
+  --chart-1: #6c8c00;
+  --chart-2: #1e7a46;
+  --chart-3: #b88205;
+  --chart-4: #0e7a74;
+  --chart-5: #1c6b94;
+  --chart-6: #c26319;
+  /* marca (ícone e ingresso adaptados ao tema claro) */
+  --brand-bg: #f7f6f2;
+  --brand-border: #c4bfb4;
+  --brand-thumb: #1e7a46;
+  --brand-star-1: #1b8a4b;
+  --brand-star-2: #6f8f00;
+  --brand-star-3: #d49600;
+  --ticket-stub: #e4e1d9;
+  --ticket-stub-fg: #16181d;
+  --ticket-stub-border: #c4bfb4;
+  --ticket-body: #c6dc2e;
+  --ticket-body-fg: #141920;
+  --ticket-seam: #9e998d;
+  /* cinema: lâmpadas do letreiro e tooltip escuro */
+  --marquee: #d1960c;
+  --tip-bg: #1c2026;
+  --tip-fg: #f7f6f2;
+  --tip-border: #2f3540;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -64,13 +76,24 @@
   --ok: #5cc98b;
   --warn: #f0b04a;
   --chart-1: #c6dc2e;
-  --chart-2: #4f9f5f;
-  --chart-3: #e3c547;
-  --chart-4: #4db6ac;
-  --chart-5: #5bb8d6;
-  --chart-6: #a6cf3a;
-  --slate-ink: #0a0c0f;
-  --slate-chalk: #e9e6dc;
+  --chart-2: #3ec97a;
+  --chart-3: #e6c235;
+  --chart-4: #3eb5a8;
+  --chart-5: #58b4d8;
+  --chart-6: #e38b47;
+  /* marca (ícone e ingresso no tema escuro) */
+  --brand-bg: #141920;
+  --brand-border: #2a323d;
+  --brand-thumb: #c6dc2e;
+  --brand-star-1: #3ec97a;
+  --brand-star-2: #c6dc2e;
+  --brand-star-3: #f5c518;
+  --ticket-stub: #1b222c;
+  --ticket-stub-fg: #e6e9ee;
+  --ticket-stub-border: #313d4d;
+  --ticket-body: #c6dc2e;
+  --ticket-body-fg: #141920;
+  --ticket-seam: #141920;
   --marquee: #ffd35c;
   --tip-bg: #232a34;
   --tip-fg: #e6e9ee;
@@ -297,6 +320,9 @@ body {
   }
   .card {
     @apply rounded-lg border border-border bg-surface;
+  }
+  :root:not([data-theme="dark"]) .card {
+    box-shadow: 0 1px 2px rgb(22 24 29 / 0.05);
   }
   .input {
     @apply h-9 w-full rounded-md border border-border bg-surface px-3 text-sm text-text transition-colors placeholder:text-muted/70 hover:border-muted/60 focus:border-accent focus:outline-none disabled:opacity-60;
