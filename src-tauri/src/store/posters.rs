@@ -19,7 +19,7 @@ pub fn next_poster(conn: &Connection) -> rusqlite::Result<Option<PosterJob>> {
     conn.query_row(
         &format!(
             "SELECT f.id, f.imdb_id, f.title FROM film f
-             WHERE f.imdb_id IS NOT NULL AND f.poster_fetched_at IS NULL AND {IN_ANY_PROFILE}
+             WHERE f.imdb_id IS NOT NULL AND f.poster_fetched_at IS NULL AND f.ignored = 0 AND {IN_ANY_PROFILE}
              ORDER BY (SELECT COUNT(DISTINCT pf.profile_id) FROM profile_film pf WHERE pf.film_id = f.id) DESC, f.id
              LIMIT 1"
         ),
@@ -34,7 +34,7 @@ pub fn next_poster(conn: &Connection) -> rusqlite::Result<Option<PosterJob>> {
 pub fn poster_job(conn: &Connection, film_id: i64) -> rusqlite::Result<Option<PosterJob>> {
     conn.query_row(
         "SELECT id, imdb_id, title FROM film
-         WHERE id = ?1 AND imdb_id IS NOT NULL AND poster_fetched_at IS NULL",
+         WHERE id = ?1 AND imdb_id IS NOT NULL AND poster_fetched_at IS NULL AND ignored = 0",
         [film_id],
         map_job,
     )
@@ -46,7 +46,7 @@ pub fn poster_counts(conn: &Connection) -> rusqlite::Result<(i64, i64)> {
     conn.query_row(
         &format!(
             "SELECT COALESCE(SUM(f.poster_fetched_at IS NOT NULL), 0), COUNT(*)
-             FROM film f WHERE f.imdb_id IS NOT NULL AND {IN_ANY_PROFILE}"
+             FROM film f WHERE f.imdb_id IS NOT NULL AND f.ignored = 0 AND {IN_ANY_PROFILE}"
         ),
         [],
         |r| Ok((r.get(0)?, r.get(1)?)),

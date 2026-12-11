@@ -29,16 +29,38 @@ pub struct Comparison {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AwardKind {
+    /// mais filmes assistidos no grupo
+    Cinephile,
     /// maior diferença média entre a própria nota e a do IMDb
     Contrarian,
+    /// menor diferença média entre a própria nota e a do IMDb (extra condicional)
+    CrowdPleaser,
     /// menor nota média
     HarshCritic,
     /// maior nota média
     Generous,
     /// menor mediana de votos no IMDb dos filmes assistidos
     Underground,
+    /// maior mediana de votos no IMDb dos filmes assistidos (extra condicional)
+    Mainstream,
     /// maior duração média
     Marathoner,
+    /// menor duração média (extra condicional)
+    SpeedRunner,
+    /// ano médio de lançamento mais antigo
+    TimeTraveler,
+    /// ano médio de lançamento mais recente (extra condicional)
+    FreshReleases,
+    /// maior watchlist pendente (extra condicional)
+    Procrastinator,
+    /// maior % de filmes curtidos com coração (extra condicional)
+    HeartMachine,
+    /// maior % de notas 5 estrelas (extra condicional)
+    FiveStarFan,
+    /// mais filmes assistidos de um mesmo diretor (extra condicional, com nome em `label`)
+    DirectorFan,
+    /// maior concentração num mesmo gênero fora Drama (extra condicional, com nome em `label`)
+    GenreLoyalist,
     /// dupla com maior match
     Soulmates,
     /// dupla com menor match (3+ pessoas)
@@ -51,8 +73,11 @@ pub struct GroupAward {
     pub kind: AwardKind,
     pub profile_ids: Vec<i64>,
     pub names: Vec<String>,
-    /// média (★), votos, minutos ou % conforme o `kind`
+    /// média (★), votos, minutos, ano, contagem ou % conforme o `kind`
     pub value: f64,
+    /// rótulo extra opcional (ex.: nome do diretor ou do gênero)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 /// Mínimo de filmes com o dado para alguém concorrer a um selo.
@@ -70,9 +95,14 @@ fn median(mut v: Vec<f64>) -> f64 {
     if v.len() % 2 == 0 { (v[m - 1] + v[m]) / 2.0 } else { v[m] }
 }
 
-/// Selos do grupo. Cada selo individual exige 2+ pessoas com dados suficientes (senão não há com
-/// quem comparar); empates ficam com quem vem primeiro no grupo.
-fn awards(ds: &Dataset, watched: &[HashMap<i64, Option<f64>>], pairs: &[PairStat]) -> Vec<GroupAward> {
+/// Selos do grupo. Os principais cobrem ~2 linhas num grupo comum; extras condicionais só entram
+/// quando alguém realmente se destaca naquela mania. Empates ficam com quem vem primeiro no grupo.
+fn awards(
+    ds: &Dataset,
+    watched: &[HashMap<i64, Option<f64>>],
+    pending: &[HashSet<i64>],
+    pairs: &[PairStat],
+) -> Vec<GroupAward> {
     let n = ds.profiles.len();
     let mut out = Vec::new();
     if n < 2 {
@@ -83,6 +113,14 @@ fn awards(ds: &Dataset, watched: &[HashMap<i64, Option<f64>>], pairs: &[PairStat
         profile_ids: vec![ds.profiles[i].id],
         names: vec![ds.profiles[i].name.clone()],
         value,
+        label: None,
+    };
+    let award_labeled = |kind: AwardKind, i: usize, value: f64, label: String| GroupAward {
+        kind,
+        profile_ids: vec![ds.profiles[i].id],
+        names: vec![ds.profiles[i].name.clone()],
+        value,
+        label: Some(label),
     };
     // (membro, valor) de quem tem dados; `pick` escolhe o maior (ou menor) se houver 2+
     let pick = |vals: &[(usize, f64)], highest: bool| -> Option<(usize, f64)> {
@@ -94,14 +132,42 @@ fn awards(ds: &Dataset, watched: &[HashMap<i64, Option<f64>>], pairs: &[PairStat
             .reduce(|best, x| if (highest && x.1 > best.1) || (!highest && x.1 < best.1) { x } else { best })
     };
 
+    // Contagem de curtidas (❤️) por membro nos filmes assistidos
+    let mut liked_counts = vec![0usize; n];
+    for l in &ds.links {
+        if l.status == Status::Watched && l.liked {
+            if let Some(i) = ds.member_index(l.profile_id) {
+                liked_counts[i] += 1;
+            }
+        }
+    }
+
+    let mut watched_counts = vec![];
     let mut mean_rating = vec![];
     let mut contrarian = vec![];
     let mut underground = vec![];
     let mut marathon = vec![];
+    let mut avg_year = vec![];
+    let mut watchlist_sizes = vec![];
+    let mut like_rates = vec![];
+    let mut five_star_rates = vec![];
+    let mut top_director: Vec<(usize, usize, String)> = vec![];
+    let mut top_genre: Vec<(usize, f64, String)> = vec![];
+
     for (i, w) in watched.iter().enumerate() {
+        if !w.is_empty() {
+            watched_counts.push((i, w.len() as f64));
+        }
+        if w.len() >= AWARD_MIN_FILMS {
+            like_rates.push((i, (liked_counts[i] as f64 / w.len() as f64) * 100.0));
+        }
+        watchlist_sizes.push((i, pending[i].len() as f64));
+
         let ratings: Vec<f64> = w.values().flatten().copied().collect();
         if ratings.len() >= AWARD_MIN_FILMS {
             mean_rating.push((i, mean(&ratings)));
+            let fives = ratings.iter().filter(|&&r| (r - 5.0).abs() < 0.01).count();
+            five_star_rates.push((i, (fives as f64 / ratings.len() as f64) * 100.0));
         }
         let gaps: Vec<f64> = w
             .iter()
@@ -118,8 +184,47 @@ fn awards(ds: &Dataset, watched: &[HashMap<i64, Option<f64>>], pairs: &[PairStat
         if runtimes.len() >= AWARD_MIN_FILMS {
             marathon.push((i, mean(&runtimes)));
         }
+        let years: Vec<f64> = w.keys().filter_map(|f| ds.films.get(f)?.year).map(f64::from).collect();
+        if years.len() >= AWARD_MIN_FILMS {
+            avg_year.push((i, mean(&years)));
+        }
+
+        // Diretor mais assistido e gênero mais concentrado (excluindo Drama, presente em quase tudo)
+        let mut dir_counts: HashMap<&str, usize> = HashMap::new();
+        let mut genre_counts: HashMap<&str, usize> = HashMap::new();
+        let mut detailed = 0usize;
+        for f_id in w.keys() {
+            if let Some(film) = ds.films.get(f_id) {
+                for d in &film.directors {
+                    *dir_counts.entry(d.as_str()).or_default() += 1;
+                }
+                if !film.genres.is_empty() {
+                    detailed += 1;
+                    for g in &film.genres {
+                        if g != "Drama" {
+                            *genre_counts.entry(g.as_str()).or_default() += 1;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some((dir, count)) = dir_counts.into_iter().max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(a.0))) {
+            top_director.push((i, count, dir.to_string()));
+        }
+        if detailed >= 10 {
+            if let Some((g, count)) = genre_counts.into_iter().max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(a.0))) {
+                let pct = (count as f64 / detailed as f64) * 100.0;
+                top_genre.push((i, pct, g.to_string()));
+            }
+        }
     }
 
+    // --- Principais (fecham ~2 linhas num grupo normal) ---
+    if let (Some(lo), Some(hi)) = (pick(&watched_counts, false), pick(&watched_counts, true)) {
+        if hi.1 >= 10.0 && hi.1 > lo.1 {
+            out.push(award(AwardKind::Cinephile, hi.0, hi.1));
+        }
+    }
     if let Some((i, v)) = pick(&contrarian, true) {
         out.push(award(AwardKind::Contrarian, i, v));
     }
@@ -135,6 +240,11 @@ fn awards(ds: &Dataset, watched: &[HashMap<i64, Option<f64>>], pairs: &[PairStat
     if let Some((i, v)) = pick(&marathon, true) {
         out.push(award(AwardKind::Marathoner, i, v));
     }
+    if let (Some(oldest), Some(newest)) = (pick(&avg_year, false), pick(&avg_year, true)) {
+        if newest.1 - oldest.1 >= 2.0 {
+            out.push(award(AwardKind::TimeTraveler, oldest.0, oldest.1));
+        }
+    }
 
     let pair_award = |kind: AwardKind, p: &PairStat| {
         let idx = |id: i64| ds.member_index(id).unwrap_or(0);
@@ -143,6 +253,7 @@ fn awards(ds: &Dataset, watched: &[HashMap<i64, Option<f64>>], pairs: &[PairStat
             profile_ids: vec![p.a, p.b],
             names: vec![ds.profiles[idx(p.a)].name.clone(), ds.profiles[idx(p.b)].name.clone()],
             value: p.match_pct,
+            label: None,
         }
     };
     let best = pairs.iter().reduce(|b, p| if p.match_pct > b.match_pct { p } else { b });
@@ -153,6 +264,60 @@ fn awards(ds: &Dataset, watched: &[HashMap<i64, Option<f64>>], pairs: &[PairStat
             out.push(pair_award(AwardKind::OilAndWater, w));
         }
     }
+
+    // --- Extras condicionais (só entram quando o grupo realmente ativa o perfil) ---
+    if let (Some(lo), Some(hi)) = (pick(&contrarian, false), pick(&contrarian, true)) {
+        if lo.0 != hi.0 && lo.1 <= 0.65 && hi.1 - lo.1 >= 0.25 {
+            out.push(award(AwardKind::CrowdPleaser, lo.0, lo.1));
+        }
+    }
+    if let (Some(lo), Some(hi)) = (pick(&underground, false), pick(&underground, true)) {
+        if hi.0 != lo.0 && hi.1 >= 100_000.0 && hi.1 >= lo.1 * 1.8 {
+            out.push(award(AwardKind::Mainstream, hi.0, hi.1));
+        }
+    }
+    if let (Some(lo), Some(hi)) = (pick(&marathon, false), pick(&marathon, true)) {
+        if lo.0 != hi.0 && lo.1 <= 108.0 && hi.1 - lo.1 >= 10.0 {
+            out.push(award(AwardKind::SpeedRunner, lo.0, lo.1));
+        }
+    }
+    if let (Some(oldest), Some(newest)) = (pick(&avg_year, false), pick(&avg_year, true)) {
+        if newest.0 != oldest.0 && newest.1 >= 2010.0 && newest.1 - oldest.1 >= 4.0 {
+            out.push(award(AwardKind::FreshReleases, newest.0, newest.1));
+        }
+    }
+    if let (Some(lo), Some(hi)) = (pick(&watchlist_sizes, false), pick(&watchlist_sizes, true)) {
+        if hi.1 >= 25.0 && hi.1 > lo.1 {
+            out.push(award(AwardKind::Procrastinator, hi.0, hi.1));
+        }
+    }
+    if let (Some(lo), Some(hi)) = (pick(&like_rates, false), pick(&like_rates, true)) {
+        if hi.1 >= 20.0 && liked_counts[hi.0] >= 5 && hi.1 - lo.1 >= 8.0 {
+            out.push(award(AwardKind::HeartMachine, hi.0, hi.1));
+        }
+    }
+    if let (Some(lo), Some(hi)) = (pick(&five_star_rates, false), pick(&five_star_rates, true)) {
+        if hi.1 >= 15.0 && hi.1 - lo.1 >= 5.0 {
+            out.push(award(AwardKind::FiveStarFan, hi.0, hi.1));
+        }
+    }
+    if let Some((i, count, dir)) = top_director
+        .into_iter()
+        .reduce(|best, x| if x.1 > best.1 { x } else { best })
+    {
+        if count >= 4 {
+            out.push(award_labeled(AwardKind::DirectorFan, i, count as f64, dir));
+        }
+    }
+    if let Some((i, pct, genre)) = top_genre
+        .into_iter()
+        .reduce(|best, x| if x.1 > best.1 { x } else { best })
+    {
+        if pct >= 35.0 {
+            out.push(award_labeled(AwardKind::GenreLoyalist, i, pct, genre));
+        }
+    }
+
     out
 }
 
@@ -430,7 +595,7 @@ pub fn compare_dataset(ds: &Dataset) -> Comparison {
     });
     agreements.truncate(DISAGREEMENTS_LIMIT);
 
-    let awards = awards(ds, &watched, &pairs);
+    let awards = awards(ds, &watched, &pending, &pairs);
     let group_match = (!pairs.is_empty()).then(|| (pairs.iter().map(|p| p.match_pct).sum::<f64>() / pairs.len() as f64).round());
 
     Comparison {
@@ -574,5 +739,40 @@ mod tests {
         let two = compare(&conn, &[ana, bia]).unwrap();
         assert!(two.awards.iter().all(|a| a.kind != AwardKind::OilAndWater));
         assert!(compare(&conn, &[ana]).unwrap().awards.is_empty());
+    }
+
+    #[test]
+    fn conditional_extra_awards_fire_only_when_thresholds_met() {
+        let conn = db::open_in_memory().unwrap();
+        let (ana, bia) = (profile(&conn, "ana"), profile(&conn, "bia"));
+        for k in 0..10 {
+            let f = film(&conn, &format!("old{k}"), 1970 + k, &["Horror", "Drama"], &["Carpenter"], 3.5);
+            conn.execute("UPDATE film SET runtime = 95, rating_count = 15000 WHERE id = ?1", rusqlite::params![f]).unwrap();
+            watched(&conn, ana, f, Some(5.0));
+        }
+        for k in 0..12 {
+            let f = film(&conn, &format!("new{k}"), 2018 + (k % 5), &["Action"], &["Nolan"], 3.5);
+            conn.execute("UPDATE film SET runtime = 140, rating_count = 400000 WHERE id = ?1", rusqlite::params![f]).unwrap();
+            watched(&conn, bia, f, Some(3.5));
+        }
+        for k in 0..30 {
+            let f = film(&conn, &format!("wl{k}"), 2020, &["Drama"], &[], 3.5);
+            watchlist(&conn, ana, f);
+        }
+        let c = compare(&conn, &[ana, bia]).unwrap();
+        let get = |k: AwardKind| c.awards.iter().find(|a| a.kind == k).cloned();
+        assert_eq!(get(AwardKind::Cinephile).unwrap().profile_ids, vec![bia]);
+        assert_eq!(get(AwardKind::CrowdPleaser).unwrap().profile_ids, vec![bia]);
+        assert_eq!(get(AwardKind::Mainstream).unwrap().profile_ids, vec![bia]);
+        assert_eq!(get(AwardKind::SpeedRunner).unwrap().profile_ids, vec![ana]);
+        assert_eq!(get(AwardKind::TimeTraveler).unwrap().profile_ids, vec![ana]);
+        assert_eq!(get(AwardKind::FreshReleases).unwrap().profile_ids, vec![bia]);
+        assert_eq!(get(AwardKind::Procrastinator).unwrap().profile_ids, vec![ana]);
+        assert_eq!(get(AwardKind::FiveStarFan).unwrap().profile_ids, vec![ana]);
+        let df = get(AwardKind::DirectorFan).unwrap();
+        assert_eq!(df.profile_ids, vec![bia]);
+        assert_eq!(df.label.as_deref(), Some("Nolan"));
+        let gl = get(AwardKind::GenreLoyalist).unwrap();
+        assert_eq!(gl.label.as_deref(), Some("Horror"));
     }
 }

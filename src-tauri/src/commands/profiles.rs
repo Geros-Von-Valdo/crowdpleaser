@@ -214,3 +214,25 @@ pub async fn remove_profile(app: AppHandle, id: i64) -> AppResult<()> {
 pub fn cancel_sync(cancel: State<'_, SyncCancel>, username: Option<String>) -> bool {
     cancel.cancel(username.as_deref())
 }
+
+/// Importa um perfil direto do export oficial do Letterboxd (CSV/ZIP), sem fazer requisições ao site.
+#[tauri::command]
+pub async fn import_profile_csv(
+    app: AppHandle,
+    username: String,
+    display_name: Option<String>,
+    watched: Vec<store::CsvFilm>,
+    watchlist: Vec<store::CsvFilm>,
+) -> AppResult<ProfileSummary> {
+    let username = parse_username(&username)?;
+    let display = display_name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let summary = super::blocking(&app, move |db| {
+        db.with(|c| {
+            let id = store::save_csv_profile(c, &username, display.as_deref(), &watched, &watchlist)?;
+            store::get_profile(c, id)
+        })
+    })
+    .await?;
+    let _ = imdb_import::launch(&app);
+    Ok(summary)
+}

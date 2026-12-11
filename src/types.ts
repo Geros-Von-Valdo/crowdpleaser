@@ -201,7 +201,15 @@ export interface Taste {
   below: TasteFilm[];
 }
 
-export type MissingReason = "pending" | "noMatch" | "error";
+export type MissingReason = "pending" | "noMatch" | "error" | "ignored";
+
+export interface CsvFilmInput {
+  title: string;
+  year: number | null;
+  rating: number | null;
+  liked: boolean;
+  slug: string | null;
+}
 export interface MissingFilm {
   id: number;
   slug: string;
@@ -336,11 +344,31 @@ export interface FilmLookup extends FilmBrief {
   people: PersonFilm[];
 }
 
-export type AwardKind = "contrarian" | "harshCritic" | "generous" | "underground" | "marathoner" | "soulmates" | "oilAndWater";
+export type AwardKind =
+  | "cinephile"
+  | "contrarian"
+  | "crowdPleaser"
+  | "harshCritic"
+  | "generous"
+  | "underground"
+  | "mainstream"
+  | "marathoner"
+  | "speedRunner"
+  | "timeTraveler"
+  | "freshReleases"
+  | "procrastinator"
+  | "heartMachine"
+  | "fiveStarFan"
+  | "directorFan"
+  | "genreLoyalist"
+  | "soulmates"
+  | "oilAndWater";
 export interface GroupAward {
   kind: AwardKind;
   profileIds: number[];
   names: string[];
-  /** média (★), votos no IMDb, minutos ou % conforme o `kind` */
+  /** média (★), votos no IMDb, minutos, ano, contagem ou % conforme o `kind` */
   value: number;
+  /** rótulo extra opcional (ex.: diretor ou gênero) */
+  label?: string;
 }

@@ -11,28 +11,59 @@ const props = defineProps<{ awards: GroupAward[]; avatarOf: (id: number) => stri
 const { t, locale } = useI18n();
 
 const ICON: Record<GroupAward["kind"], string> = {
+  cinephile: "film",
   contrarian: "swap",
+  crowdPleaser: "thumbsUp",
   harshCritic: "alert",
   generous: "heart",
   underground: "eyeOff",
+  mainstream: "crown",
   marathoner: "clock",
+  speedRunner: "zap",
+  timeTraveler: "history",
+  freshReleases: "flame",
+  procrastinator: "bookmark",
+  heartMachine: "heart",
+  fiveStarFan: "star",
+  directorFan: "clapperboard",
+  genreLoyalist: "tag",
   soulmates: "sparkles",
   oilAndWater: "trendDown",
 };
 
-/** valor formatado conforme o selo: 2,8★ · 134 min · 89% · 12 mil votos */
+/** valor formatado conforme o selo: 2,8★ · 134 min · 89% · 12 mil votos · 7 de Nolan */
 function value(a: GroupAward): string {
   const nf = (d: number) => new Intl.NumberFormat(locale.value, { maximumFractionDigits: d, minimumFractionDigits: d });
+  const int = () => new Intl.NumberFormat(locale.value).format(Math.round(a.value));
+  const compact = () => new Intl.NumberFormat(locale.value, { notation: "compact", maximumFractionDigits: 1 }).format(a.value);
   switch (a.kind) {
+    case "cinephile":
+      return t("awards.values.films", { v: int() });
     case "contrarian":
+    case "crowdPleaser":
       return t("awards.values.diff", { v: nf(1).format(a.value) });
     case "harshCritic":
     case "generous":
       return t("awards.values.stars", { v: nf(1).format(a.value) });
     case "underground":
-      return t("awards.values.votes", { v: new Intl.NumberFormat(locale.value, { notation: "compact", maximumFractionDigits: 1 }).format(a.value) });
+    case "mainstream":
+      return t("awards.values.votes", { v: compact() });
     case "marathoner":
+    case "speedRunner":
       return t("awards.values.minutes", { v: Math.round(a.value) });
+    case "timeTraveler":
+    case "freshReleases":
+      return t("awards.values.year", { v: Math.round(a.value) });
+    case "procrastinator":
+      return t("awards.values.watchlist", { v: int() });
+    case "heartMachine":
+      return t("awards.values.liked", { v: Math.round(a.value) });
+    case "fiveStarFan":
+      return t("awards.values.fiveStars", { v: Math.round(a.value) });
+    case "directorFan":
+      return t("awards.values.director", { v: Math.round(a.value), label: a.label ?? "" });
+    case "genreLoyalist":
+      return t("awards.values.genre", { v: Math.round(a.value), label: a.label ?? "" });
     default:
       return Math.round(a.value) + "%";
   }
@@ -50,7 +81,7 @@ const people = (a: GroupAward) => a.profileIds.map((id, i) => ({ name: a.names[i
             <Icon :name="ICON[a.kind]" :size="14" class="shrink-0 text-accent" />
             <span class="font-display truncate">{{ $t(`awards.${a.kind}.title`) }}</span>
           </div>
-          <div class="truncate text-xs text-muted" :title="a.names.join(' & ')">{{ a.names.map((n) => shortName(n)).join(" & ") }} · <span class="tabular-nums">{{ value(a) }}</span></div>
+          <div class="truncate text-xs text-muted" :title="`${a.names.join(' & ')} · ${value(a)}`">{{ a.names.map((n) => shortName(n)).join(" & ") }} · <span class="tabular-nums">{{ value(a) }}</span></div>
         </div>
       </li>
     </ul>

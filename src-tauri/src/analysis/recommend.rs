@@ -199,6 +199,9 @@ pub fn recommend_dataset(ds: &Dataset, cfg: &RecommendConfig) -> Recommendation 
 
     for (fid, wishers) in &wish {
         let Some(film) = ds.films.get(fid) else { continue };
+        if film.ignored {
+            continue;
+        }
         let seers = seen.get(fid).cloned().unwrap_or_default();
         let pending: Vec<usize> = wishers.iter().copied().filter(|i| !seers.contains(i)).collect();
 

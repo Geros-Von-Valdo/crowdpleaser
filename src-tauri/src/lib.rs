@@ -37,6 +37,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             // perfis
             commands::profiles::add_profile,
+            commands::profiles::import_profile_csv,
             commands::profiles::sync_profile,
             commands::profiles::cancel_sync,
             commands::profiles::list_profiles,
@@ -51,6 +52,7 @@ pub fn run() {
             commands::imdb_import::retry_unmatched,
             commands::imdb_import::clear_imdb_cache,
             commands::imdb_import::missing_films,
+            commands::imdb_import::set_film_ignored,
             commands::posters::posters_status,
             commands::posters::start_posters,
             commands::posters::stop_posters,

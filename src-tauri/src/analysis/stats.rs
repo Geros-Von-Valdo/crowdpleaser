@@ -167,7 +167,7 @@ pub fn compute(conn: &Connection, profile_id: i64) -> rusqlite::Result<Stats> {
 
     for l in &ds.links {
         let Some(f) = ds.films.get(&l.film_id) else { continue };
-        if !f.has_details {
+        if !f.has_details && !f.ignored {
             pending.insert(f.id);
         }
         match l.status {

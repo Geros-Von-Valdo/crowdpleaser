@@ -122,6 +122,12 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE profile ADD COLUMN synced_activity TEXT;
     ALTER TABLE profile ADD COLUMN remote_activity TEXT;
     "#,
+    // v8 — índice em person(name) (acelera gravação de diretores/elenco do IMDb) e lista de filmes
+    // ignorados (ex.: curtas que não existem no IMDb e não devem poluir filas nem sugestões).
+    r#"
+    CREATE INDEX IF NOT EXISTS idx_person_name ON person(name);
+    ALTER TABLE film ADD COLUMN ignored INTEGER NOT NULL DEFAULT 0;
+    "#,
 ];
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
@@ -129,6 +135,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
+    conn.pragma_update(None, "temp_store", "MEMORY")?;
     migrate(&mut conn)?;
     Ok(conn)
 }

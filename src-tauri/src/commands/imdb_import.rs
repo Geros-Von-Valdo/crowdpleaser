@@ -299,19 +299,13 @@ async fn run(app: &AppHandle) {
                 }
             }
 
-            // 4) gravar
+            // 4) gravar em uma única transação (evita 1 flush de WAL por filme)
             send(ImportProgress::at(ImportState::Running, Phase::Saving).counts(matched.len(), total));
 
             let saved = db.with(|conn| {
-                for m in &matched {
-                    store::save_film_details(conn, m.film_id, &m.details)?;
-                }
-                if !refresh {
-                    for id in &unmatched {
-                        store::mark_film_failed(conn, *id, NO_MATCH)?;
-                    }
-                }
-                Ok(())
+                let pairs: Vec<(i64, &imdb::FilmDetails)> = matched.iter().map(|m| (m.film_id, &m.details)).collect();
+                let failed: &[i64] = if refresh { &[] } else { &unmatched };
+                store::save_film_details_batch(conn, &pairs, failed, NO_MATCH)
             });
             if let Err(e) = saved {
                 return send(ImportProgress::at(ImportState::Error, Phase::Saving).error(e).counts(matched.len(), total));
@@ -350,12 +344,7 @@ async fn run(app: &AppHandle) {
                 }
                 Err(e) => return send(ImportProgress::at(ImportState::Error, Phase::Cast).error(e.into())),
             };
-            let saved = db.with(|conn| {
-                for (film_id, actors) in &found {
-                    store::save_cast(conn, *film_id, actors)?;
-                }
-                Ok(())
-            });
+            let saved = db.with(|conn| store::save_cast_batch(conn, &found));
             if let Err(e) = saved {
                 return send(ImportProgress::at(ImportState::Error, Phase::Cast).error(e));
             }
@@ -417,6 +406,12 @@ fn throttle() -> impl Fn(Phase, u64, u64) -> bool {
 #[tauri::command]
 pub async fn missing_films(app: AppHandle, profile_id: Option<i64>) -> AppResult<Vec<store::MissingFilm>> {
     super::blocking(&app, move |db| db.read(|c| store::missing_films(c, profile_id))).await
+}
+
+/// Coloca ou remove um filme da lista de ignorados (fora das filas do IMDb/pôsteres e sugestões).
+#[tauri::command]
+pub async fn set_film_ignored(app: AppHandle, film_id: i64, ignored: bool) -> AppResult<()> {
+    super::blocking(&app, move |db| db.with(|c| store::set_film_ignored(c, film_id, ignored))).await
 }
 
 // ---- cache em disco ----

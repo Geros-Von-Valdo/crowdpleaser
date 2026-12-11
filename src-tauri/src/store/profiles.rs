@@ -1,8 +1,11 @@
 //! Perfis do Letterboxd e seus vínculos com filmes (assistidos / watchlist).
 
+use crate::imdb::normalize;
 use crate::scraper::parse::{ListItem, ProfileInfo};
 use rusqlite::{params, Connection, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use unicode_normalization::UnicodeNormalization;
 
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -210,6 +213,133 @@ pub fn needs_full_sync(conn: &Connection, username: &str) -> rusqlite::Result<bo
 
 pub fn username_of(conn: &Connection, id: i64) -> rusqlite::Result<String> {
     conn.query_row("SELECT username FROM profile WHERE id = ?1", [id], |r| r.get(0))
+}
+
+/// Filme vindo de um export oficial do Letterboxd (CSV/ZIP).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CsvFilm {
+    pub title: String,
+    pub year: Option<i32>,
+    pub rating: Option<f32>,
+    #[serde(default)]
+    pub liked: bool,
+    pub slug: Option<String>,
+}
+
+/// Gera um slug estável no estilo do Letterboxd quando o CSV só traz link curto (`boxd.it`).
+fn slugify(title: &str) -> String {
+    let mut out = String::new();
+    let mut dash = false;
+    for c in title.nfd() {
+        if c.is_alphanumeric() {
+            for lc in c.to_lowercase() {
+                if lc.is_ascii_alphanumeric() {
+                    out.push(lc);
+                    dash = false;
+                }
+            }
+        } else if !out.is_empty() && !dash {
+            out.push('-');
+            dash = true;
+        }
+    }
+    let s = out.trim_end_matches('-').to_string();
+    if s.is_empty() { "film".into() } else { s }
+}
+
+/// Grava um perfil importado direto do CSV/ZIP oficial do Letterboxd (sem bater no site).
+/// Casa filmes já existentes no banco por slug ou por `(título normalizado, ano)` para não duplicar
+/// nada com perfis sincronizados pela web. Tudo em uma única transação.
+pub fn save_csv_profile(
+    conn: &mut Connection,
+    username: &str,
+    display_name: Option<&str>,
+    watched: &[CsvFilm],
+    watchlist: &[CsvFilm],
+) -> rusqlite::Result<i64> {
+    let tx = conn.transaction()?;
+
+    tx.execute(
+        "INSERT INTO profile (username, display_name, last_synced_at, last_attempt_at, checked_at,
+                              synced_films_count, remote_films_count, last_error, remote_watchlist_count)
+         VALUES (?1, ?2, datetime('now'), datetime('now'), datetime('now'), ?3, ?3, NULL, ?4)
+         ON CONFLICT(username) DO UPDATE SET
+            display_name = COALESCE(excluded.display_name, profile.display_name),
+            last_synced_at = excluded.last_synced_at,
+            last_attempt_at = excluded.last_attempt_at,
+            checked_at = excluded.checked_at,
+            synced_films_count = excluded.synced_films_count,
+            remote_films_count = excluded.remote_films_count,
+            remote_watchlist_count = excluded.remote_watchlist_count,
+            last_error = NULL",
+        params![username, display_name, watched.len() as i64, watchlist.len() as i64],
+    )?;
+    let profile_id: i64 = tx.query_row("SELECT id FROM profile WHERE username = ?1", [username], |r| r.get(0))?;
+    tx.execute("DELETE FROM profile_film WHERE profile_id = ?1", [profile_id])?;
+
+    // Índice em memória dos filmes já existentes para casar com perfis baixados do site.
+    let mut by_slug: HashMap<String, i64> = HashMap::new();
+    let mut by_title_year: HashMap<(String, Option<i32>), i64> = HashMap::new();
+    {
+        let mut st = tx.prepare("SELECT id, slug, title, year FROM film")?;
+        let rows = st.query_map([], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<i32>>(3)?))
+        })?;
+        for row in rows {
+            let (id, slug, title, year) = row?;
+            by_slug.insert(slug, id);
+            by_title_year.entry((normalize(&title), year)).or_insert(id);
+        }
+    }
+
+    {
+        let mut insert_film = tx.prepare("INSERT INTO film (slug, title, year) VALUES (?1, ?2, ?3) RETURNING id")?;
+        let mut link = tx.prepare(
+            "INSERT OR REPLACE INTO profile_film (profile_id, film_id, status, rating, liked)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?;
+        let mut seen_pair: HashSet<(i64, &str)> = HashSet::new();
+
+        for (items, status) in [(watched, "watched"), (watchlist, "watchlist")] {
+            for it in items {
+                let title = it.title.trim();
+                if title.is_empty() {
+                    continue;
+                }
+                let norm = normalize(title);
+                let film_id = if let Some(id) = it.slug.as_deref().and_then(|s| by_slug.get(s).copied()) {
+                    id
+                } else if let Some(id) = by_title_year.get(&(norm.clone(), it.year)).copied() {
+                    id
+                } else {
+                    let base = it.slug.clone().unwrap_or_else(|| slugify(title));
+                    let mut candidate = base.clone();
+                    if by_slug.contains_key(&candidate) {
+                        if let Some(y) = it.year {
+                            candidate = format!("{base}-{y}");
+                        }
+                    }
+                    let mut n = 2u32;
+                    while by_slug.contains_key(&candidate) {
+                        candidate = format!("{base}-{n}");
+                        n += 1;
+                    }
+                    let id: i64 = insert_film.query_row(params![candidate, title, it.year], |r| r.get(0))?;
+                    by_slug.insert(candidate, id);
+                    by_title_year.entry((norm, it.year)).or_insert(id);
+                    id
+                };
+                if seen_pair.insert((film_id, status)) {
+                    let rating = it.rating.filter(|r| (0.5..=5.0).contains(r));
+                    link.execute(params![profile_id, film_id, status, rating, it.liked as i64])?;
+                }
+            }
+        }
+    }
+
+    tx.commit()?;
+    Ok(profile_id)
 }
 
 pub fn remove_profile(conn: &Connection, id: i64) -> rusqlite::Result<()> {

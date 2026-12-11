@@ -10,7 +10,7 @@ import FilmLinks from "./FilmLinks.vue";
 import Icon from "./Icon.vue";
 import Modal from "./Modal.vue";
 
-/** Lista dos filmes sem dados do IMDb (de um perfil ou de todos), com o motivo de cada um. */
+/** Lista dos filmes sem dados do IMDb (de um perfil ou de todos), com o motivo de cada um e ignore list. */
 const ui = useUiStore();
 const imdb = useImdbStore();
 const profiles = useProfilesStore();
@@ -19,6 +19,7 @@ const films = ref<MissingFilm[] | null>(null);
 const error = ref<string | null>(null);
 const filter = ref<MissingReason | "all">("all");
 const query = ref("");
+const toggling = ref<number | null>(null);
 
 const profileId = computed(() => ui.missing.profileId);
 const who = computed(() => {
@@ -56,24 +57,46 @@ watch(
 );
 
 const counts = computed(() => {
-  const c: Record<MissingReason, number> = { pending: 0, noMatch: 0, error: 0 };
+  const c: Record<MissingReason, number> = { pending: 0, noMatch: 0, error: 0, ignored: 0 };
   for (const f of films.value ?? []) c[f.reason]++;
   return c;
 });
+const activeTotal = computed(() => counts.value.pending + counts.value.noMatch + counts.value.error);
 const filters = computed(() =>
-  (["all", "pending", "noMatch", "error"] as const)
-    .map((id) => ({ id, n: id === "all" ? (films.value?.length ?? 0) : counts.value[id] }))
+  (["all", "pending", "noMatch", "error", "ignored"] as const)
+    .map((id) => ({ id, n: id === "all" ? activeTotal.value : counts.value[id] }))
     .filter((f) => f.id === "all" || f.n > 0),
 );
 // busca sem acento e sem caixa
 const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const shown = computed(() => {
   const q = fold(query.value.trim());
-  return (films.value ?? []).filter(
-    (f) => (filter.value === "all" || f.reason === filter.value) && (!q || fold(`${f.title} ${f.year ?? ""}`).includes(q)),
-  );
+  return (films.value ?? []).filter((f) => {
+    const inTab = filter.value === "all" ? f.reason !== "ignored" : f.reason === filter.value;
+    return inTab && (!q || fold(`${f.title} ${f.year ?? ""}`).includes(q));
+  });
 });
-const badge: Record<MissingReason, string> = { pending: "badge-muted", noMatch: "badge-warn", error: "badge-danger" };
+const badge: Record<MissingReason, string> = {
+  pending: "badge-muted",
+  noMatch: "badge-warn",
+  error: "badge-danger",
+  ignored: "badge-muted",
+};
+
+async function setIgnored(f: MissingFilm, ignored: boolean) {
+  if (toggling.value !== null) return;
+  toggling.value = f.id;
+  error.value = null;
+  try {
+    await api.setFilmIgnored(f.id, ignored);
+    await load();
+    void imdb.refresh();
+  } catch (e) {
+    error.value = errorText(e);
+  } finally {
+    toggling.value = null;
+  }
+}
 
 function close() {
   ui.missing.open = false;
@@ -114,18 +137,41 @@ function close() {
           <input v-model="query" type="search" class="input h-8 w-full pl-8 text-sm" :placeholder="$t('missing.search')" />
         </label>
       </div>
-      <p v-if="filter === 'noMatch' || (filter === 'all' && counts.noMatch)" class="help mt-3">{{ $t("missing.noMatchHint") }}</p>
+      <p v-if="filter === 'ignored'" class="help mt-3">{{ $t("missing.ignoredHint") }}</p>
+      <p v-else-if="filter === 'noMatch' || (filter === 'all' && counts.noMatch)" class="help mt-3">{{ $t("missing.noMatchHint") }}</p>
 
       <ul class="mt-3 divide-y divide-border rounded-lg border border-border">
-        <li v-for="f in shown" :key="f.id" class="flex items-center gap-3 px-3 py-2 text-sm">
+        <li v-for="f in shown" :key="f.id" class="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
           <span class="min-w-0 flex-1 truncate" :title="f.title">
             {{ f.title }} <span class="text-muted">{{ f.year ?? "" }}</span>
           </span>
           <span v-if="!f.watched" class="badge badge-muted shrink-0">{{ $t("missing.watchlist") }}</span>
           <span class="badge shrink-0" :class="badge[f.reason]">{{ $t(`missing.reason.${f.reason}`) }}</span>
           <FilmLinks :film="{ ...f, imdbId: null }" />
+          <button
+            v-if="f.reason !== 'ignored'"
+            type="button"
+            class="inline-flex cursor-pointer items-center gap-1 rounded border border-border px-1.5 py-px text-[10px] font-semibold text-muted transition hover:border-danger/60 hover:text-danger disabled:opacity-50"
+            :title="$t('missing.ignoreHint')"
+            :disabled="toggling === f.id"
+            @click="setIgnored(f, true)"
+          >
+            <Icon name="eyeOff" :size="11" />{{ $t("missing.ignore") }}
+          </button>
+          <button
+            v-else
+            type="button"
+            class="inline-flex cursor-pointer items-center gap-1 rounded border border-border px-1.5 py-px text-[10px] font-semibold text-muted transition hover:border-accent hover:text-accent disabled:opacity-50"
+            :title="$t('missing.unignoreHint')"
+            :disabled="toggling === f.id"
+            @click="setIgnored(f, false)"
+          >
+            <Icon name="undo" :size="11" />{{ $t("missing.unignore") }}
+          </button>
         </li>
-        <li v-if="!shown.length" class="px-3 py-3 text-sm text-muted">{{ $t("missing.noResults") }}</li>
+        <li v-if="!shown.length" class="px-3 py-3 text-sm text-muted">
+          {{ filter === "all" && !activeTotal ? $t("missing.none") : $t("missing.noResults") }}
+        </li>
       </ul>
     </template>
 

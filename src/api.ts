@@ -7,6 +7,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { describeError, isAppError } from "./lib/errors";
 import type {
   Comparison,
+  CsvFilmInput,
   DbStatus,
   FilmLookup,
   GroupAnalysis,
@@ -35,6 +36,9 @@ export const api = {
   // perfis
   listProfiles: () => invoke<ProfileSummary[]>("list_profiles"),
   addProfile: (input: string) => invoke<ProfileSummary>("add_profile", { input }),
+  /** Importa direto dos CSVs/ZIP oficiais do Letterboxd (sem bater no site). */
+  importProfileCsv: (payload: { username: string; displayName: string | null; watched: CsvFilmInput[]; watchlist: CsvFilmInput[] }) =>
+    invoke<ProfileSummary>("import_profile_csv", payload),
   /** `full`: relê a lista inteira em vez de só as novidades */
   /** `checkFirst`: confere antes e, se nada mudou, não baixa (o perfil volta com o mesmo `lastSyncedAt`). */
   syncProfile: (id: number, full = false, checkFirst = false) => invoke<ProfileSummary>("sync_profile", { id, full, checkFirst }),
@@ -54,6 +58,8 @@ export const api = {
   clearImdbCache: () => invoke<void>("clear_imdb_cache"),
   /** Filmes sem dados do IMDb, com o motivo; sem `profileId`, de todos os perfis. */
   missingFilms: (profileId: number | null) => invoke<MissingFilm[]>("missing_films", { profileId }),
+  /** Coloca ou remove um filme da lista de ignorados (fora das filas do IMDb e sugestões). */
+  setFilmIgnored: (filmId: number, ignored: boolean) => invoke<void>("set_film_ignored", { filmId, ignored }),
 
   // pôsteres (etapa 2)
   postersStatus: () => invoke<PostersProgress>("posters_status"),

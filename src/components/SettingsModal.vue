@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
 import { api, errorText } from "../api";
-import LanguageSelect from "./LanguageSelect.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
+import FilmLinks from "./FilmLinks.vue";
+import Icon from "./Icon.vue";
+import LanguageSelect from "./LanguageSelect.vue";
 import Modal from "./Modal.vue";
 import { fmtBytes } from "../lib/format";
 import { getTheme, setTheme, type ThemeChoice } from "../lib/theme";
@@ -12,6 +14,7 @@ import { usePostersStore } from "../stores/posters";
 import { useProfilesStore } from "../stores/profiles";
 import { useSelectionStore } from "../stores/selection";
 import { useUiStore } from "../stores/ui";
+import type { MissingFilm } from "../types";
 
 /** Configurações num modal, por cima da tela em que a pessoa está. */
 const ui = useUiStore();
@@ -33,6 +36,36 @@ const themes: { id: ThemeChoice; label: string }[] = [
   { id: "dark", label: "settings.themeDark" },
 ];
 
+// lista de filmes ignorados (para restaurar a qualquer momento)
+const ignored = ref<MissingFilm[] | null>(null);
+const ignoredError = ref<string | null>(null);
+const restoring = ref<number | null>(null);
+
+async function loadIgnored() {
+  ignoredError.value = null;
+  try {
+    const all = await api.missingFilms(null);
+    ignored.value = all.filter((f) => f.reason === "ignored");
+  } catch (e) {
+    ignoredError.value = errorText(e);
+  }
+}
+
+async function restoreFilm(f: MissingFilm) {
+  if (restoring.value !== null) return;
+  restoring.value = f.id;
+  ignoredError.value = null;
+  try {
+    await api.setFilmIgnored(f.id, false);
+    ignored.value = (ignored.value ?? []).filter((x) => x.id !== f.id);
+    void imdb.refresh();
+  } catch (e) {
+    ignoredError.value = errorText(e);
+  } finally {
+    restoring.value = null;
+  }
+}
+
 const confirming = ref(false);
 const confirmingClear = ref(false);
 const wiping = ref(false);
@@ -46,6 +79,7 @@ async function wipeAll() {
   try {
     await api.wipeAllData();
     selection.reset();
+    ignored.value = [];
     await Promise.all([profiles.load(), app.loadDbStatus(), imdb.refresh(), imdb.loadCache(), posters.refresh()]);
     wiped.value = true;
     confirming.value = false;
@@ -55,7 +89,7 @@ async function wipeAll() {
     wiping.value = false;
   }
 }
-// os números do banco são lidos a cada abertura
+// os números do banco e a lista de ignorados são lidos a cada abertura
 watch(
   () => ui.settingsOpen,
   (open) => {
@@ -63,6 +97,7 @@ watch(
     wiped.value = false;
     theme.value = getTheme();
     app.loadDbStatus();
+    loadIgnored();
   },
 );
 </script>
@@ -90,6 +125,34 @@ watch(
             {{ $t(t.label) }}
           </button>
         </div>
+      </section>
+
+      <section class="py-5">
+        <div class="mb-1 flex items-center gap-2">
+          <h3 class="section-title">{{ $t("settings.ignoredTitle") }}</h3>
+          <span v-if="ignored?.length" class="badge badge-muted tabular-nums">{{ ignored.length }}</span>
+        </div>
+        <p class="help">{{ $t("missing.ignoredHint") }}</p>
+        <p v-if="ignoredError" class="notice notice-danger mt-2" role="alert">{{ ignoredError }}</p>
+        <p v-else-if="!ignored" class="help mt-2">{{ $t("common.loading") }}</p>
+        <p v-else-if="!ignored.length" class="mt-2 text-xs text-muted">{{ $t("settings.ignoredEmpty") }}</p>
+        <ul v-else class="mt-3 max-h-48 divide-y divide-border overflow-y-auto rounded-lg border border-border">
+          <li v-for="f in ignored" :key="f.id" class="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
+            <span class="min-w-0 flex-1 truncate" :title="f.title">
+              {{ f.title }} <span class="text-muted">{{ f.year ?? "" }}</span>
+            </span>
+            <FilmLinks :film="{ ...f, imdbId: null }" />
+            <button
+              type="button"
+              class="inline-flex cursor-pointer items-center gap-1 rounded border border-border px-1.5 py-px text-[10px] font-semibold text-muted transition hover:border-accent hover:text-accent disabled:opacity-50"
+              :title="$t('missing.unignoreHint')"
+              :disabled="restoring === f.id"
+              @click="restoreFilm(f)"
+            >
+              <Icon name="undo" :size="11" />{{ $t("missing.unignore") }}
+            </button>
+          </li>
+        </ul>
       </section>
 
       <section class="py-5">
