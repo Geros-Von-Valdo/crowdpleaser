@@ -58,7 +58,7 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: "Crowdpleaser v__VERSION__"
-          releaseBody: "Instale o arquivo correspondente ao seu sistema abaixo. Veja o histórico de mudanças no repositório."
+          releaseBody: "Download the installer for your platform below. See the repository history for details."
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
