@@ -10,6 +10,10 @@
   Desktop app built with Tauri 2, Rust, SQLite, Vue 3, and TypeScript. Local-first, no accounts or API keys required. Available in English, Portuguese (Brazil), and French, with dark and light themes.
 </p>
 
+<p align="center">
+  <a href="https://github.com/Geros-Von-Valdo/crowdpleaser/releases/latest"><strong>Download Latest Release (Windows / macOS / Linux)</strong></a>
+</p>
+
 ---
 
 ## Overview
@@ -59,7 +63,13 @@ Picking a movie with friends usually means bouncing between watchlists, guessing
 
 ## Installation
 
-Pre-built installers for Windows, Linux, and macOS are published on the [Releases](https://github.com/Geros-Von-Valdo/crowdpleaser/releases) page.
+Download the installer for your platform from the [Latest Release](https://github.com/Geros-Von-Valdo/crowdpleaser/releases/latest):
+
+- **Windows**: `Crowdpleaser_*_x64-setup.exe` (recommended) or `.msi`
+- **macOS**: `Crowdpleaser_*_aarch64.dmg` (Apple Silicon) or `Crowdpleaser_*_x64.dmg` (Intel)
+- **Linux**: `.deb`, `.rpm`, or `.AppImage`
+
+> **Note:** Release builds are currently unsigned. On Windows, SmartScreen may warn on first run; click **More info -> Run anyway**. On macOS, open via **Right-click -> Open** if Gatekeeper prompts.
 
 ## Building from Source
 

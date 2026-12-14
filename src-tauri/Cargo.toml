@@ -1,6 +1,6 @@
 [package]
 name = "crowdpleaser"
-version = "0.1.0"
+version = "0.1.1"
 description = "Compara perfis do Letterboxd e sugere filmes para assistir em grupo"
 authors = ["Geros-Von-Valdo"]
 license = "MIT"
