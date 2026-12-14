@@ -1,7 +1,7 @@
 [package]
 name = "crowdpleaser"
 version = "0.1.1"
-description = "Compara perfis do Letterboxd e sugere filmes para assistir em grupo"
+description = "Local-first desktop app to compare Letterboxd profiles, explore film stats, and pick the movie everyone wants to watch."
 authors = ["Geros-Von-Valdo"]
 license = "MIT"
 edition = "2024"

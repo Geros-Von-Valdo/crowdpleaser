@@ -58,7 +58,14 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: "Crowdpleaser v__VERSION__"
-          releaseBody: "Download the installer for your platform below. See the repository history for details."
+          releaseBody: |
+            ### Downloads
+            - **Windows**: `Crowdpleaser___VERSION___x64-setup.exe` (recommended) or `.msi`
+            - **macOS (Apple Silicon / M1-M4)**: `Crowdpleaser___VERSION___aarch64.dmg`
+            - **macOS (Intel)**: `Crowdpleaser___VERSION___x64.dmg`
+            - **Linux**: `.deb`, `.rpm`, or `.AppImage`
+
+            > **Note (Windows / macOS):** Because builds are currently unsigned, Windows SmartScreen or macOS Gatekeeper may show a warning on first launch. On Windows, click **More info -> Run anyway**.
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}

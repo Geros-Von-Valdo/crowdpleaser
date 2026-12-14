@@ -3,11 +3,11 @@
 </p>
 
 <p align="center">
-  <strong>Compare Letterboxd profiles, explore individual film statistics, and find the movie everyone wants to watch.</strong>
+  <strong>Local-first desktop app to compare Letterboxd profiles, explore film stats, and pick the movie everyone wants to watch.</strong>
 </p>
 
 <p align="center">
-  Desktop app built with Tauri 2, Rust, SQLite, Vue 3, and TypeScript. Local-first, no accounts or API keys required. Available in English, Portuguese (Brazil), and French, with dark and light themes.
+  Built with Tauri 2, Rust, SQLite, Vue 3, and TypeScript. No accounts or API keys required. Available in English, Portuguese (Brazil), and French, with dark and light themes.
 </p>
 
 <p align="center">
