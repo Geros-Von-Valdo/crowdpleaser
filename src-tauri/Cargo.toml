@@ -1,6 +1,6 @@
 [package]
 name = "crowdpleaser"
-version = "0.1.1"
+version = "0.1.2"
 description = "Local-first desktop app to compare Letterboxd profiles, explore film stats, and pick the movie everyone wants to watch."
 authors = ["Geros-Von-Valdo"]
 license = "MIT"

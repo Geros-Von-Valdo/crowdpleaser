@@ -36,7 +36,7 @@ Reference for where each feature lives. Update the feature's section when it cha
 
 ### 1. Profiles: add, sync, remove, main profile, CSV/ZIP import
 - **Back:** `commands/profiles.rs` (`add_profile`, `import_profile_csv`, `sync_profile`, `list_profiles`, `remove_profile`); `store/profiles.rs` (`save_profile`, `save_csv_profile` matching existing films by slug or normalized title+year); `scraper/sync.rs::scrape_profile`; `parse.rs` (`parse_username`, `parse_profile`, `parse_film_list`).
-- **Front:** `ProfilesView.vue`, `ProfileCard.vue`, `AddProfileModal.vue` (online tab + Letterboxd official `.zip`/`.csv` tab via `lib/letterboxdCsv.ts` using native `DecompressionStream`), `stores/profiles.ts`, `lib/profile.ts`. Main profile card at top of sidebar (`App.vue`) and bigger card in Profiles. Pickers separate main profile from the rest.
+- **Front:** `ProfilesView.vue`, `ProfileCard.vue`, `AddProfileModal.vue` (online tab with contextual fallback to ZIP/CSV on `blocked`/`coolingDown` + Letterboxd official `.zip`/`.csv` tab via `lib/letterboxdCsv.ts` using native `DecompressionStream` and direct export link), `stores/profiles.ts` (`error` + `errorCode`), `lib/profile.ts`. Main profile card at top of sidebar (`App.vue`) and bigger card in Profiles. Pickers separate main profile from the rest.
 - **i18n:** `profiles.*`, `sync.*`.
 
 ### 2. Incremental sync & "Sync all"
@@ -161,3 +161,4 @@ Reference for where each feature lives. Update the feature's section when it cha
 - 2026-12-10: check-before-download with "Download anyway", Letterboxd cooldown after blocks + slower pacing + rest after each profile, click-spam guard on cancel/sync, consistent cancel buttons.
 - 2026-12-10: smart sync (friend's SYNC_INTELIGENTE_CLAUDE.md): check + download in one backend call, incremental watchlist, `Merge` early-stop fix (`hit_known`), initial always behind wheel photos.
 - 2026-12-10: Joinha + 3 Estrelas brand identity & cinema-ticket wordmark (dark + light variations, README banner, canvas share signature), warm cinema-paper light theme & aligned chart palette, SQLite v8 (`idx_person_name`, `film.ignored`, `temp_store = MEMORY`, batch writes), offline Letterboxd CSV/ZIP import, film ignore list (MissingFilmsModal + SettingsModal), expanded "Troféus da Galera" awards (core + conditional extras).
+- 2026-12-18: HTTP 403/cooldown network-block guidance and one-click fallback to official Letterboxd ZIP/CSV import in `AddProfileModal` (with direct `letterboxd.com/settings/data/` link), tag-vs-version guard and macOS/403 notes in `release.yml`, v0.1.2.

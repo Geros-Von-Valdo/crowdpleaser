@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorText } from "../api";
 import { parseLetterboxdFiles, type ParsedLetterboxdExport } from "../lib/letterboxdCsv";
 import { guessUsername } from "../lib/profile";
@@ -17,11 +18,14 @@ const { t } = useI18n();
 const store = useProfilesStore();
 const imdb = useImdbStore();
 
+const LETTERBOXD_EXPORT_URL = "https://letterboxd.com/settings/data/";
+
 const tab = ref<"online" | "csv">("online");
 const input = ref("");
 const working = ref(false);
 const key = ref("");
 const progress = computed(() => (working.value && store.syncing[key.value] ? syncSteps(store.syncing[key.value]) : null));
+const isBlockedError = computed(() => store.errorCode === "blocked" || store.errorCode === "coolingDown");
 
 // importação por CSV / ZIP
 const fileInput = ref<HTMLInputElement | null>(null);
@@ -41,9 +45,18 @@ watch(
       csvDisplay.value = "";
       csvError.value = null;
       store.error = null;
+      store.errorCode = null;
     }
   },
 );
+
+function switchToCsv() {
+  const guessed = input.value.trim() ? guessUsername(input.value) : "";
+  if (guessed && !csvUsername.value) csvUsername.value = guessed;
+  store.error = null;
+  store.errorCode = null;
+  tab.value = "csv";
+}
 
 async function submitOnline() {
   const value = input.value.trim();
@@ -156,10 +169,30 @@ async function submitCsv() {
         <StepList :steps="progress.steps" />
       </div>
       <p v-if="store.error" class="notice notice-danger mt-4" role="alert">{{ store.error }}</p>
+      <div v-if="store.error && isBlockedError" class="notice notice-info mt-3 space-y-2.5">
+        <div>
+          <p class="text-xs font-semibold text-text">{{ $t("profiles.blockedFallbackTitle") }}</p>
+          <p class="mt-0.5 text-xs leading-relaxed text-muted">{{ $t("profiles.blockedFallbackHint") }}</p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class="btn btn-secondary btn-sm" :disabled="working" @click="switchToCsv">
+            <Icon name="folder" :size="14" />{{ $t("profiles.useCsvInstead") }}
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm" @click="openUrl(LETTERBOXD_EXPORT_URL)">
+            <Icon name="external" :size="14" />{{ $t("profiles.csvOpenExport") }}
+          </button>
+        </div>
+      </div>
     </template>
 
     <template v-else>
       <form id="import-csv-profile" class="space-y-4" @submit.prevent="submitCsv">
+        <div class="notice notice-info flex flex-wrap items-center justify-between gap-2.5 text-xs">
+          <span class="min-w-0 flex-1 leading-relaxed">{{ $t("profiles.csvFriendsHint") }}</span>
+          <button type="button" class="btn btn-secondary btn-sm shrink-0" @click="openUrl(LETTERBOXD_EXPORT_URL)">
+            <Icon name="external" :size="14" />{{ $t("profiles.csvOpenExport") }}
+          </button>
+        </div>
         <div>
           <input ref="fileInput" type="file" accept=".zip,.csv" multiple class="hidden" @change="onFiles" />
           <button

@@ -8,7 +8,7 @@ import { fmtEta, type StepView } from "../lib/format";
 import { guessUsername } from "../lib/profile";
 import { parseUtc } from "../lib/time";
 import { profileHealth } from "../lib/profileHealth";
-import type { CheckProgress, ProfileSummary, SyncProgress, SyncStage } from "../types";
+import type { CheckProgress, ErrorCode, ProfileSummary, SyncProgress, SyncStage } from "../types";
 
 type SyncStep = Exclude<SyncStage, "done">;
 const SYNC_ORDER: readonly SyncStep[] = ["profile", "watched", "watchlist", "saving"];
@@ -71,6 +71,7 @@ export const useProfilesStore = defineStore("profiles", () => {
   /** username (minúsculo) → último progresso, enquanto estiver sincronizando */
   const syncing = ref<Record<string, SyncProgress>>({});
   const error = ref<string | null>(null);
+  const errorCode = ref<ErrorCode | null>(null);
   /** perfil principal ("eu"): base das sugestões de perfis */
   const mainId = ref<number | null>(null);
   const main = computed(() => profiles.value.find((p) => p.id === mainId.value) ?? null);
@@ -121,6 +122,7 @@ export const useProfilesStore = defineStore("profiles", () => {
       await api.setSetting(SETTINGS.mainProfileId, String(id));
     } catch (e) {
       error.value = errorText(e);
+      errorCode.value = isAppError(e) ? e.code : null;
     }
   }
 
@@ -189,6 +191,7 @@ export const useProfilesStore = defineStore("profiles", () => {
 
   async function runNow(username: string, task: () => Promise<unknown>): Promise<boolean> {
     error.value = null;
+    errorCode.value = null;
     syncing.value = { ...syncing.value, [username]: { username, stage: "profile", page: 0, count: 0, expected: null } };
     // A lista é recarregada sem `await`: o próximo da fila começa assim que este download acaba,
     // sem esperar a releitura (que pode demorar se a importação do IMDb estiver gravando).
@@ -201,6 +204,7 @@ export const useProfilesStore = defineStore("profiles", () => {
       if (isAppError(e) && e.code === "cancelled") return false; // cancelado pela pessoa: não é erro
       const msg = errorText(e);
       error.value = msg;
+      errorCode.value = isAppError(e) ? e.code : null;
       failures.value = { ...failures.value, [username]: msg };
       void load().catch(() => {}); // o erro fica registrado no perfil
       return false;
@@ -354,16 +358,18 @@ export const useProfilesStore = defineStore("profiles", () => {
 
   async function remove(p: ProfileSummary) {
     error.value = null;
+    errorCode.value = null;
     try {
       await api.removeProfile(p.id);
       await load();
     } catch (e) {
       error.value = errorText(e);
+      errorCode.value = isAppError(e) ? e.code : null;
     }
   }
 
   return {
-    profiles, syncing, queue, failures, recentlyAdded, checking, checkingAll, error, mainId, main, ordered, others,
+    profiles, syncing, queue, failures, recentlyAdded, checking, checkingAll, error, errorCode, mainId, main, ordered, others,
     busy, cancelling, resting, upToDate, setMain, init, load, add, resync, syncAll, dequeue, cancelSync, cancelAll, check, checkAll, remove,
     checkQueue, checkCurrent, checkStep, checkRun, checkPct, changedProfiles, stopChecks, dismissCheckRun, syncChanged,
   };

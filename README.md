@@ -58,7 +58,7 @@ Picking a movie with friends usually means bouncing between watchlists, guessing
 
 ### Respectful Sync and Offline Import
 - **Incremental web sync**: Checks profile activity before re-downloading, fetches pages with paced delays, supports cancellation at any time, and stops automatically with a cooldown if rate-limited (`403` / `429`).
-- **Official Letterboxd CSV / ZIP import**: Import your personal Letterboxd data export (`letterboxd-*.zip` or `watched.csv`, `ratings.csv`, `watchlist.csv`, `likes/films.csv`, `profile.csv`) completely offline without making requests to Letterboxd.
+- **Official Letterboxd CSV / ZIP import**: Import your personal Letterboxd data export (`letterboxd-*.zip` or `watched.csv`, `ratings.csv`, `watchlist.csv`, `likes/films.csv`, `profile.csv`) from [letterboxd.com/settings/data](https://letterboxd.com/settings/data/) completely offline without making requests to Letterboxd — ideal if a corporate network, VPN, or Cloudflare returns `HTTP 403` during direct sync.
 - **IMDb enrichment and ignore list**: Matches titles against IMDb's public TSV datasets (`title.basics`, `title.ratings`, `title.crew`, `title.principals`, `name.basics`) with local slim caching and on-demand poster fetching. Obscure shorts or entries without an IMDb record can be added to (and restored from) an Ignore List in Settings.
 
 ## Installation
@@ -69,7 +69,7 @@ Download the installer for your platform from the [Latest Release](https://githu
 - **macOS**: `Crowdpleaser_*_aarch64.dmg` (Apple Silicon) or `Crowdpleaser_*_x64.dmg` (Intel)
 - **Linux**: `.deb`, `.rpm`, or `.AppImage`
 
-> **Note:** Release builds are currently unsigned. On Windows, SmartScreen may warn on first run; click **More info -> Run anyway**. On macOS, open via **Right-click -> Open** if Gatekeeper prompts.
+> **Note:** Release builds are currently unsigned. On Windows, SmartScreen may warn on first run; click **More info -> Run anyway**. On macOS, open via **Right-click -> Open** (or allow it in **System Settings -> Privacy & Security**) if Gatekeeper prompts.
 
 ## Building from Source
 

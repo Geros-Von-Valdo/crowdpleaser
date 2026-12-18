@@ -52,6 +52,22 @@ jobs:
       - run: npm ci
       - run: npm run check:i18n
 
+      - name: Verify tag matches app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const tag = process.env.GITHUB_REF_NAME.replace(/^v/, "");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+            const tauri = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8")).version;
+            const cargo = fs.readFileSync("src-tauri/Cargo.toml", "utf8").match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+            if (tag !== pkg || tag !== tauri || tag !== cargo) {
+              console.error("Version mismatch:", { tag, pkg, tauri, cargo });
+              process.exit(1);
+            }
+          '
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -65,7 +81,9 @@ jobs:
             - **macOS (Intel)**: `Crowdpleaser___VERSION___x64.dmg`
             - **Linux**: `.deb`, `.rpm`, or `.AppImage`
 
-            > **Note (Windows / macOS):** Because builds are currently unsigned, Windows SmartScreen or macOS Gatekeeper may show a warning on first launch. On Windows, click **More info -> Run anyway**.
+            > **Note (Windows / macOS):** Because builds are currently unsigned, Windows SmartScreen or macOS Gatekeeper may show a warning on first launch. On Windows, click **More info -> Run anyway**. On macOS, open via **Right-click -> Open** (or allow it in **System Settings -> Privacy & Security**).
+            >
+            > **Note (Letterboxd HTTP 403):** Corporate networks, VPNs, or stricter Cloudflare rules may block direct profile downloads. If that happens, use the built-in **Import ZIP / CSV** tab with your official export from [letterboxd.com/settings/data](https://letterboxd.com/settings/data/) (100% offline).
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
